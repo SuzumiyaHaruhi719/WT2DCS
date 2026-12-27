@@ -150,8 +150,9 @@
     },
     "p51d30": {
       "edm": "P-51D-30-NA.edm",
+      "same": "p51d25",
       "unit": [
-        "P-51D-30-NA"
+        "P-51D"
       ],
       "stock": [
         "P-51D"
@@ -225,7 +226,7 @@
     "a10c2": {
       "edm": "A-10CII_L00.EDM",
       "unit": [
-        "A-10C_2"
+        "A-10CII"
       ],
       "stock": [
         "A-10CII"
@@ -467,8 +468,9 @@
     },
     "f5efc": {
       "edm": "f-5e3_fc_lod_00.edm",
+      "same": "f5e",
       "unit": [
-        "F-5E-3_FC"
+        "F-5E-3"
       ],
       "stock": [
         "F-5E-3"
@@ -656,8 +658,9 @@
     },
     "mig15fc": {
       "edm": "MiG_15bis_FC.EDM",
+      "same": "mig15bis",
       "unit": [
-        "MiG-15bis_FC"
+        "MiG-15bis"
       ],
       "stock": [
         "MiG-15bis"
@@ -683,8 +686,9 @@
     },
     "f86fc": {
       "edm": "f-86f_fc.EDM",
+      "same": "f86f",
       "unit": [
-        "F-86F_FC"
+        "F-86F Sabre"
       ],
       "stock": [
         "f-86f sabre"

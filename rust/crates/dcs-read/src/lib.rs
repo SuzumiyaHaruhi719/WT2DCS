@@ -83,3 +83,26 @@ pub fn aircraft_posed(
     let positions = std::mem::take(&mut a.p);
     Ok((a, positions))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listed_aircraft_have_livery_folders_of_their_own() {
+        let frames = &airframes().frames;
+        let folders = |f: &Value| -> Vec<String> {
+            serde_json::from_value(f["unit"].clone()).expect("folder names")
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for (key, f) in frames {
+            if let Some(same) = f["same"].as_str() {
+                assert_eq!(folders(f), folders(&frames[same]), "{key}");
+            } else {
+                for folder in folders(f) {
+                    assert!(seen.insert(folder.to_ascii_lowercase()), "{key}: {folder}");
+                }
+            }
+        }
+    }
+}

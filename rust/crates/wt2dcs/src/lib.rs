@@ -205,6 +205,10 @@ fn catalog(c: &Config, skin: Option<&Skin>, print: bool) -> Result<Value> {
         .map(|e| e.file_name().to_string_lossy().to_ascii_lowercase())
         .collect();
     for (k, f) in &airframes().frames {
+        // DCS reads the liveries of this variant from the folder of the other one
+        if f["same"].is_string() {
+            continue;
+        }
         let found = names(f).filter(|n| units.contains(*n)).collect::<Vec<_>>();
         let installed = if f["mod"].is_string() {
             dcs_read::find(&c.dcs, c.mods(), k).is_ok()

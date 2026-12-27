@@ -9,6 +9,7 @@ mod chain;
 mod expand;
 mod generated;
 mod raster;
+mod refine;
 pub use expand::*;
 pub use raster::{Sample, Texture};
 #[derive(Debug, thiserror::Error)]

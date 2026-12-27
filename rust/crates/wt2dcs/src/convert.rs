@@ -189,7 +189,7 @@ pub fn run(
         .num_threads(c.threads)
         .build_global()?;
     if job.limit() >= 1 << 30
-        && let Ok(card) = Card::best()
+        && let Some(card) = selected_card()?
         && card.free_memory().is_none_or(|b| b >= 1 << 30)
     {
         match job.attempt(Some(&card)) {
@@ -268,7 +268,11 @@ impl Job<'_> {
         drop((precise, fit));
         let scene = painter::scene(&d, &wt, &surf, a.ctl, below, buried, self.frame)?;
         let plan = painter::plan(self.frame, &self.opts, &tg, &a.mats, &wt.mesh, &skins)?;
-        let n = plan.textures.len();
+        for (name, _, skin) in &tg.no_texture {
+            if *skin {
+                eprintln!("No readable DCS texture for {name}. Keeping the existing fill.");
+            }
+        }
         let proj = project::Projector::new(card, &d, &surf, &wt, dcs)?;
         if let Some(dir) = env::var_os("WT2DCS_FINISH") {
             let dir = PathBuf::from(dir);
@@ -288,8 +292,21 @@ impl Job<'_> {
         ));
         if self.repair {
             progress.next("repair");
-            let count = n + usize::from(sheets.get(n).is_some_and(|s| s.alpha.is_some()));
-            output::improve(card, &d, &wt.mesh, &skins, &tg, &mut sheets[..count])?;
+            let count = sheets
+                .iter()
+                .take_while(|s| {
+                    s.alpha.is_some() || tg.textures.iter().any(|t| t.skin && t.out == s.name)
+                })
+                .count();
+            output::improve(
+                card,
+                &d,
+                &wt.mesh,
+                &skins,
+                &tg,
+                &mut sheets[..count],
+                progress,
+            )?;
         }
         drop((skins, d, wt.mesh));
         if let Some(c) = card {

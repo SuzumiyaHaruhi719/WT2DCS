@@ -9,7 +9,9 @@ mod geometry;
 mod grid;
 pub use geometry::{Atlas, exposure, hinge_cloud};
 pub use grid::Grid;
+mod atlas;
 mod clean;
+pub use atlas::feather;
 mod prep;
 mod spatial;
 
@@ -141,6 +143,33 @@ fn sample_list_wraps_on_the_remap_grid() {
 pub struct Texture {
     pub name: String,
     pub materials: Vec<String>,
+}
+impl Texture {
+    fn painted(&self, d: &Mesh, painted: &[bool]) -> Option<Texture> {
+        let materials: Vec<_> = self
+            .materials
+            .iter()
+            .filter(|m| d.mats.iter().zip(painted).any(|(n, v)| *v && n == *m))
+            .cloned()
+            .collect();
+        (!materials.is_empty()).then(|| Texture {
+            name: self.name.clone(),
+            materials,
+        })
+    }
+}
+#[test]
+fn unpainted_materials_do_not_override_stock() {
+    let t = Texture {
+        name: "a".into(),
+        materials: vec!["skin".into(), "bay".into()],
+    };
+    let d = Mesh {
+        mats: vec!["bay".into(), "skin".into()],
+        ..Default::default()
+    };
+    assert!(t.painted(&d, &[false, false]).is_none());
+    assert_eq!(t.painted(&d, &[false, true]).unwrap().materials, ["skin"]);
 }
 #[derive(Deserialize, Debug)]
 pub struct Detail {
@@ -277,10 +306,16 @@ pub trait Source {
         self.map(t, group)
     }
     fn stock(&self, t: &Texture, g: Grid) -> Result<Option<Rgb>>;
+    fn enclosed(&self, _tri: usize) -> bool {
+        false
+    }
     fn release_projection(&self) -> Result<()> {
         Ok(())
     }
     fn save(&mut self, t: &Texture, image: Picture) -> Result<()>;
+    fn support(&mut self, _t: &Texture, _mask: &[u8]) -> Result<()> {
+        Ok(())
+    }
     fn stage(&self, _t: &Texture, _stage: &str, _bytes: &[u8]) -> Result<()> {
         Ok(())
     }
@@ -838,7 +873,10 @@ impl group::Context<'_> {
         io: &dyn Source,
         f: &mut Repair,
     ) -> Result<(Layer, Option<Rgb>)> {
-        let mut layer = Layer::default();
+        let mut layer = Layer {
+            painted: vec![false; self.s.dcs.mats.len()],
+            ..Default::default()
+        };
         let mut stock = None;
         // Paint the largest group before retaining any other full-size colour layers.
         let mut groups = Vec::new();
@@ -881,9 +919,18 @@ impl group::Context<'_> {
             for (i, &x) in m.px.iter().enumerate() {
                 let j = x as usize;
                 layer.cover[j] |= 1 << k;
+                if stock.is_some() && io.enclosed(m.tri[i] as usize) {
+                    layer.flags[j] |= atlas::CLOSED;
+                    continue;
+                }
+                layer.flags[j] |= atlas::VISIBLE;
                 layer.mask[j] |= known[i] << k;
                 img[j] = col[i];
-                if skin(self.tex, m.raw[i].id).is_some() {
+                let hit = skin(self.tex, m.raw[i].id).is_some();
+                if known[i] != 0 && (hit || stock.as_ref().is_none_or(|s| col[i] != s.px[j])) {
+                    layer.painted[self.s.dcs.mat[m.tri[i] as usize] as usize] = true;
+                }
+                if hit {
                     layer.flags[j] |= m.contact[i].flags()
                 }
             }
@@ -909,6 +956,9 @@ impl group::Context<'_> {
     ) -> Result<()> {
         let start = Instant::now();
         let elapsed = f.elapsed;
+        let Some(texture) = t.painted(self.s.dcs, &layer.painted) else {
+            return Ok(());
+        };
         let (mut out, known) = layer.chosen(rank);
         io.stage(t, "rank", bytemuck::cast_slice(rank))?;
         io.stage(t, "chosen", bytemuck::cast_slice(&out.px))?;
@@ -919,11 +969,30 @@ impl group::Context<'_> {
         for v in &mut cover {
             *v = (*v != 0) as u8
         }
-        holes::pull(&mut out, &known);
-        io.stage(t, "pull", bytemuck::cast_slice(&out.px))?;
         let labels = layer.g.cc(&cover);
         let counts = holes::counts(&labels, &known);
-        holes::island(&mut out, &known, &cover, f, None, &labels, &counts)?;
+        let support = atlas::support(layer.g, &known, &cover, &flags, &labels, &counts);
+        // Bit one marks covered, stock-only pixels so the RoughMet feather
+        // also respects UV islands, including at a different output size.
+        let mask = layer
+            .g
+            .map(|i| if support[i] != 0 { 1 } else { cover[i] << 1 });
+        io.support(t, &mask)?;
+        drop(mask);
+        // Without stock, retain the former atlas fill, including its padding.
+        if stock.is_none() {
+            holes::pull(&mut out, &known);
+        }
+        io.stage(t, "pull", bytemuck::cast_slice(&out.px))?;
+        holes::island(
+            &mut out,
+            &known,
+            &cover,
+            f,
+            None,
+            (&labels, &counts),
+            stock.as_ref().map(|_| support.as_slice()),
+        )?;
         if let Some(st) = &stock {
             holes::fallback(&mut out, &known, &cover, st, &labels, &counts)
         }
@@ -938,9 +1007,12 @@ impl group::Context<'_> {
             cover: &cover,
             flags: &flags,
         };
-        self.finish(&mut surface, io, labels, counts)?;
+        self.finish(&mut surface, io, &labels, &counts)?;
+        if let Some(st) = stock {
+            atlas::blend(layer.g, &mut out.px, Some(&st.px), &support, Some(&labels));
+        }
         times.parts += start.elapsed();
-        io.save(t, Picture::Diffuse(out))
+        io.save(&texture, Picture::Diffuse(out))
     }
 }
 impl Prepared {
@@ -989,7 +1061,9 @@ impl Prepared {
             if plan.decal.is_some() {
                 let off = valid.len();
                 valid.extend_from_slice(&layer.bits[1..]);
-                pending.push((layer.g, off..valid.len(), layer.store()?));
+                let mut layer = layer;
+                let painted = std::mem::take(&mut layer.painted);
+                pending.push((layer.g, off..valid.len(), layer.store()?, painted));
                 times.choose += start.elapsed();
             } else {
                 let rank = layer.rank_diffuse(std::mem::take(&mut diffuse[i]), &mut times);
@@ -1011,7 +1085,7 @@ impl Prepared {
             let start = Instant::now();
             io.release_projection()?;
             let mut votes = choose::sample(s, plan)?.joint;
-            for (i, (g, range, bytes)) in pending.iter().enumerate() {
+            for (i, (g, range, bytes, _)) in pending.iter().enumerate() {
                 Layer::restore(bytes, *g)?.collect(&mut votes, Some(i), range.start as u32);
             }
             decal.collect(&mut votes, None, 0);
@@ -1021,9 +1095,10 @@ impl Prepared {
             let image = decal.decal(&blocks);
             times.choose += start.elapsed();
             io.save(t, Picture::Decal(image))?;
-            for (t, (g, range, bytes)) in plan.textures.iter().zip(pending) {
+            for (t, (g, range, bytes, painted)) in plan.textures.iter().zip(pending) {
                 let start = Instant::now();
-                let layer = Layer::restore(&bytes, g)?;
+                let mut layer = Layer::restore(&bytes, g)?;
+                layer.painted = painted;
                 drop(bytes);
                 let stock = io.stock(t, g)?;
                 times.choose += start.elapsed();

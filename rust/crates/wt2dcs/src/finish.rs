@@ -57,6 +57,7 @@ pub struct Layer {
     full: [usize; 2],
     size: [usize; 2],
     packed: Vec<u8>,
+    support: Option<Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -152,8 +153,19 @@ impl Finish {
                 full: sum.full,
                 size: sum.size,
                 packed,
+                support: None,
             })
         }
+    }
+    /// Keep the diffuse decision with its matching roughness/metal layer.
+    pub fn support(&mut self, name: &str, mask: &[u8]) -> Result<()> {
+        if let Some(l) = self.layers.iter_mut().find(|l| l.name == name) {
+            if mask.len() != l.full[0] * l.full[1] {
+                return Err("Invalid paint footprint".into());
+            }
+            l.support = Some(zstd::bulk::compress(mask, 1)?);
+        }
+        Ok(())
     }
     pub fn close(&mut self) {
         self.pack();
@@ -235,6 +247,29 @@ impl Layer {
         } else {
             (stock.map(|s| resize(s, w, h)).transpose()?, None)
         };
+        let mask = self
+            .support
+            .as_ref()
+            .filter(|_| stock.is_some())
+            .map(|data| zstd::bulk::decompress(data, fw * fh))
+            .transpose()?;
+        if mask.as_ref().is_some_and(|m| m.len() != fw * fh) {
+            return Err("Incomplete paint footprint".into());
+        }
+        let coarse = mask.as_deref().filter(|_| self.size != self.full).map(|m| {
+            (0..w * h)
+                .map(|i| {
+                    let x = (i % w) * 2;
+                    let y = (i / w) * 2;
+                    let a = x + y * fw;
+                    let b = (x + 1).min(fw - 1) + y * fw;
+                    let dy = usize::from(y + 1 < fh) * fw;
+                    let bits = m[a] | m[b] | m[a + dy] | m[b + dy];
+                    if bits & 1 != 0 { 1 } else { bits }
+                })
+                .collect::<Vec<_>>()
+        });
+        let active = coarse.as_deref().or(mask.as_deref());
         let base = if let Some(s) = stock {
             s
         } else {
@@ -253,8 +288,12 @@ impl Layer {
         let mut d: Vec<[f32; 3]> = px
             .par_iter()
             .zip(&base)
-            .map(|(p, b)| {
-                if p[2] == 0 {
+            .enumerate()
+            .map(|(i, (p, b))| {
+                if active.is_some_and(|m| m[i] & 1 == 0) {
+                    // A barrier stops the spread at this UV island's boundary.
+                    [0., 0., -1.]
+                } else if p[2] == 0 {
                     [0.; 3]
                 } else {
                     [roughness(p[0]) - b[1] as f32, p[1] as f32 - b[2] as f32, 1.]
@@ -263,20 +302,27 @@ impl Layer {
             .collect();
         spread(&mut d, w, h);
         let add = |b: u8, d: f32| (b as f32 + d).round().clamp(0., 255.) as u8;
-        let half: Vec<[u8; 3]> = base
-            .into_par_iter()
+        let mut half: Vec<[u8; 3]> = base
+            .par_iter()
             .zip(&d)
             .map(|(b, d)| [b[0], add(b[1], d[0]), add(b[2], d[1])])
             .collect();
         let Some(mut fine) = fine else {
+            if let Some(m) = active {
+                paint::feather(paint::Grid { w, h }, &mut half, m);
+            }
             return Ok(Rgb {
                 width: w as u32,
                 height: h as u32,
                 px: half,
             });
         };
+        drop((base, coarse));
         fine.par_chunks_mut(fw).enumerate().for_each(|(y, row)| {
             for (x, q) in row.iter_mut().enumerate() {
+                if mask.as_ref().is_some_and(|m| m[y * fw + x] & 1 == 0) {
+                    continue;
+                }
                 // The four coarse values around this pixel, with their shares.
                 let near = |v: usize, n: usize| {
                     let c = v / 2;
@@ -296,7 +342,7 @@ impl Layer {
                         for k in 0..2 {
                             out[k] += a
                                 * b
-                                * if px[i][2] != 0 {
+                                * if px[i][2] != 0 && d[i][2] > 0. {
                                     half[i][k + 1] as f32
                                 } else {
                                     q[k + 1] as f32 + d[i][k]
@@ -307,6 +353,9 @@ impl Layer {
                 *q = [q[0], add(0, out[0]), add(0, out[1])]
             }
         });
+        if let Some(m) = mask {
+            paint::feather(paint::Grid { w: fw, h: fh }, &mut fine, &m);
+        }
         Ok(Rgb {
             width: fw as u32,
             height: fh as u32,
@@ -365,6 +414,13 @@ fn gaps_continue_their_surroundings() {
         full: [64, 64],
         size: [64, 64],
         packed: zstd::bulk::compress(px.as_flattened(), 1).unwrap(),
+        support: Some(
+            zstd::bulk::compress(
+                &px.iter().map(|p| u8::from(p[2] != 0)).collect::<Vec<_>>(),
+                1,
+            )
+            .unwrap(),
+        ),
     };
     let stock = Rgba {
         width: 128,
@@ -373,9 +429,8 @@ fn gaps_continue_their_surroundings() {
     };
     let out = layer.picture(Some(stock)).unwrap().px;
     assert_eq!(out[10], [90, 50, 255]);
-    // Next to the known half almost the same, at the far edge closer to DCS.
-    assert!(out[32][1] < 60 && out[32][2] > 235);
-    assert!(out[63][1] > 120 && out[63][0] == 90);
+    assert_eq!(out[32], [90, 67, 213]);
+    assert_eq!(out[63], [90, 150, 0]);
     let alone = layer.picture(None).unwrap().px;
     assert_eq!(alone[63], [255, 50, 255]);
 }
@@ -386,6 +441,7 @@ fn fine_shading_survives() {
         full: [64, 64],
         size: [32, 32],
         packed: zstd::bulk::compress([[205u8, 255, 255]; 32 * 32].as_flattened(), 1).unwrap(),
+        support: None,
     };
     let mut stock = Rgba {
         width: 64,
@@ -397,4 +453,40 @@ fn fine_shading_survives() {
     assert_eq!((out.width, out.height), (64, 64));
     assert_eq!(out.px[64 * 9 + 9], [20, 50, 255]);
     assert_eq!(out.px[64 * 9 + 10], [200, 50, 255]);
+}
+
+#[test]
+fn full_size_finish_preserves_occluded_stock() {
+    let layer = Layer {
+        name: "a".into(),
+        full: [16, 4],
+        size: [8, 2],
+        packed: zstd::bulk::compress([[205u8, 255, 255]; 16].as_flattened(), 1).unwrap(),
+        support: Some(
+            zstd::bulk::compress(
+                &(0..64)
+                    .map(|i| {
+                        if i % 16 < 4 {
+                            1
+                        } else if i % 16 == 4 {
+                            0
+                        } else {
+                            2
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+                1,
+            )
+            .unwrap(),
+        ),
+    };
+    let stock = Rgba {
+        width: 16,
+        height: 4,
+        px: vec![[75, 150, 3, 255]; 64],
+    };
+    let out = layer.picture(Some(stock)).unwrap();
+    assert_eq!(out.px[1], [75, 50, 255]);
+    assert_eq!(out.px[5], [75, 150, 3]);
+    assert_eq!(out.px[15], [75, 150, 3]);
 }

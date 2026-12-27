@@ -23,5 +23,7 @@ Example messages from the converter
 
 Progress steps are `checking`, `download`, `models`, `align`, `project`, `paint`, `repair`, `save` and `done`. A `cpu` event tells the window to display the slower CPU fallback warning. An optional `seconds` field uses the previous run of this aircraft with the same thread count, repair and acceleration settings. Zero hides the estimate until a measurement is available.
 
+During repair, the converter reports fractional progress through stock comparisons, view tiles, repainting and candidate decisions. A round with no accepted changes skips its remaining passes. Use the full fraction for the bar and round only its text.
+
 A result may also include `image`, a small JPEG data URL. Sibling units use the same livery name. Only the window copies finished folders into Saved Games. For tests set `WT2DCS_CONFIG` and `WT2DCS_SAVED_GAMES` to disposable locations. `WT2DCS_FAKE=1` simulates conversion and uses an isolated demo destination while keeping real detection.
 

@@ -24,6 +24,10 @@ Select a folder or ZIP containing a War Thunder skin with its model-named `.blk`
 
 The result is under `liveries/<DCS unit>/<name>/` in the work folder. Existing files of the same name are replaced. Run one conversion at a time per work folder. Step timings and memory measurements go to standard error.
 
+Painting and repair reuse projections and camera views through temporary files in the system temp folder. A large conversion can use several GB there. The files close automatically as the converter finishes each pass. If the cache cannot be written or read, the converter recomputes the missing data.
+
+For diagnostics, set `WT2DCS_CARD` to `cpu` or to an adapter index as described in [Placement](placement.md). Leave it unset for automatic selection.
+
 ## Optional adjustments
 
 By default the converter compares both aircraft from several angles and removes misplaced paint without adding new markings. Use `--no-repair` or `convert(..., repair=False)` to skip this step.

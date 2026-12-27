@@ -322,8 +322,8 @@ impl Context<'_> {
         &self,
         x: &mut Surface,
         io: &dyn Source,
-        lab: grid::Labels,
-        n: Vec<usize>,
+        lab: &grid::Labels,
+        n: &[usize],
     ) -> Result<()> {
         let Some(st) = x.stock else { return Ok(()) };
         let g = Grid::of(x.out);
@@ -1183,8 +1183,8 @@ impl Context<'_> {
         &self,
         x: &mut Surface,
         io: &dyn Source,
-        lab: grid::Labels,
-        n: Vec<usize>,
+        lab: &grid::Labels,
+        n: &[usize],
     ) -> Result<()> {
         let ids = faces(self.s.dcs, x.t, false);
         let stock = self.protected(x, &ids)?;

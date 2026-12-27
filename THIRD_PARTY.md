@@ -73,6 +73,7 @@ Direct crates are pinned in [Cargo.lock](Cargo.lock). Sources are available on c
 | Component | Licence |
 | --- | --- |
 | [ctt-bc7enc-rdo and prebuilt BC7e kernels](https://github.com/cwfitzgerald/ctt) | MIT or Apache-2.0 or Zlib bindings, Apache-2.0 BC7e |
+| [tempfile](https://crates.io/crates/tempfile) | MIT or Apache-2.0 |
 | [rayon](https://crates.io/crates/rayon), [thiserror](https://crates.io/crates/thiserror), [memmap2](https://crates.io/crates/memmap2), [sha2](https://crates.io/crates/sha2), [rustfft](https://crates.io/crates/rustfft), [wgpu](https://crates.io/crates/wgpu), [pollster](https://crates.io/crates/pollster) | MIT or Apache-2.0 |
 | [matrixmultiply](https://crates.io/crates/matrixmultiply) | MIT or Apache-2.0 |
 | [bytemuck](https://crates.io/crates/bytemuck) | Zlib or MIT or Apache-2.0 |

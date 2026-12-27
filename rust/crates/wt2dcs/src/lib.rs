@@ -20,6 +20,21 @@ use std::{
 use walkdir::WalkDir;
 use wt_read::Skin;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// Use the same adapter selection for diagnostic exports and conversions.
+pub fn selected_card() -> Result<Option<gpu::Card>> {
+    use gpu::Card;
+    Ok(match env::var("WT2DCS_CARD").as_deref() {
+        Ok("cpu") => None,
+        Ok(i) => Some(Card::open(
+            Card::adapters(false)
+                .get(i.parse::<usize>()?)
+                .ok_or("adapter not found")?,
+            None,
+        )?),
+        Err(_) => Card::best().ok(),
+    })
+}
 #[derive(Parser)]
 #[command(name = "wt2dcs")]
 struct Cli {

@@ -10,6 +10,7 @@ use paint::{Grid, Map, Picture, Plan, Scene, Skins, Texture};
 use regex::Regex;
 use soup::{Mesh, Rgb};
 use std::cell::{Cell, RefCell};
+use std::io::{Read, Seek};
 
 pub fn scene<'a>(
     d: &'a Mesh,
@@ -148,14 +149,69 @@ impl paint::Filler for Filler<'_> {
         Ok(lama.inpaint(img, mask, pad)?)
     }
 }
+// The second pass needs the same rows and bleed margin, but not openness.
+// Spool each group separately so composing it immediately frees its disk space.
+struct Projection {
+    file: fs::File,
+    size: Grid,
+    rows: usize,
+    sure: usize,
+    rim: usize,
+}
+impl Projection {
+    fn save(m: &Map) -> io::Result<Self> {
+        let mut file = tempfile::tempfile()?;
+        for bytes in [
+            bytemuck::cast_slice::<_, u8>(&m.px),
+            bytemuck::cast_slice(&m.tri),
+            bytemuck::cast_slice(&m.b),
+            bytemuck::cast_slice(&m.wt),
+            bytemuck::cast_slice(&m.w),
+            bytemuck::cast_slice(&m.sure),
+            bytemuck::cast_slice(&m.rim),
+        ] {
+            file.write_all(bytes)?;
+        }
+        Ok(Self {
+            file,
+            size: m.size,
+            rows: m.px.len(),
+            sure: m.sure.len(),
+            rim: m.rim.len(),
+        })
+    }
+    fn read(mut self) -> io::Result<Map> {
+        fn read<T: bytemuck::Pod>(file: &mut fs::File, len: usize) -> io::Result<Vec<T>> {
+            let mut v = vec![T::zeroed(); len];
+            file.read_exact(bytemuck::cast_slice_mut(&mut v))?;
+            Ok(v)
+        }
+        let file = &mut self.file;
+        file.rewind()?;
+        Ok(Map {
+            size: self.size,
+            px: read(file, self.rows)?,
+            tri: read(file, self.rows)?,
+            b: read(file, self.rows)?,
+            wt: read(file, self.rows)?,
+            w: read(file, self.rows)?,
+            sure: read(file, self.sure)?,
+            rim: read(file, self.rim)?,
+            openness: Vec::new(),
+        })
+    }
+}
+
 struct Input<'a> {
     filler: &'a Filler<'a>,
     targets: &'a Targets,
     proj: RefCell<Option<project::Projector<'a>>>,
     d: &'a Mesh,
     surf: &'a shape::Surfaces,
+    salience: &'a [f32],
     wt: &'a shape::Placed,
     cache: RefCell<Option<(String, project::Texture<'a>)>>,
+    projected: RefCell<BTreeMap<(String, usize), Projection>>,
     sheets: Vec<(Sheet, Vec<u8>)>,
     finish: RefCell<Finish>,
     progress: &'a mut Progress,
@@ -195,11 +251,13 @@ impl Input<'_> {
                     .ok_or_else(|| invalid(&t.name))?;
                 [a.w, a.h]
             };
-            *cache = Some((
-                t.name.clone(),
+            let tex = if !decal && !surface && group.is_some() {
+                project::Texture::skin(p.d, p.surf, &t.materials, size, p.salience)
+            } else {
                 project::Texture::new(p.d, p.surf, &t.materials, size, decal, group.is_some())
-                    .map_err(project_error)?,
-            ))
+            }
+            .map_err(project_error)?;
+            *cache = Some((t.name.clone(), tex))
         }
         let (_, tex) = cache.as_ref().ok_or_else(|| invalid(&t.name))?;
         let group = group.map(|g| g as u8);
@@ -246,8 +304,11 @@ impl Input<'_> {
                     project::Projector::new(card, p.d, p.surf, p.wt, dcs).map_err(project_error)?,
                 )
             };
-            let map = projector.bake(tex, group).map_err(project_error)?;
+            let mut map = projector.bake(tex, group).map_err(project_error)?;
             if t.name != "decal" {
+                if group.is_some() {
+                    projector.refine(&mut map).map_err(project_error)?;
+                }
                 self.finish
                     .borrow_mut()
                     .add(&t.name, tex.size, &map.rows, &p.wt.mesh)
@@ -256,7 +317,7 @@ impl Input<'_> {
             // Expanded paint rows of large groups share the commit budget with
             // device geometry. Release the latter before expanding the former.
             if let Some(c) = card
-                && n >= 3_000_000
+                && n >= 6_400_000
             {
                 proj.take();
                 c.wait()?;
@@ -293,10 +354,37 @@ impl Input<'_> {
     }
 }
 impl paint::Source for Input<'_> {
+    fn enclosed(&self, i: usize) -> bool {
+        self.salience[i] <= 0.1 * self.surf.sal[i]
+    }
     fn map(&self, t: &Texture, group: Option<usize>) -> paint::Result<Option<Map>> {
-        if group.is_some() && self.count.get() < self.groups {
+        let Some(k) = group else {
+            return self.read_map(t, group, false);
+        };
+        let key = (t.name.clone(), k);
+        if self.count.get() < self.groups {
             self.progress.update(self.count.get(), self.groups);
-            self.count.set(self.count.get() + 1)
+            self.count.set(self.count.get() + 1);
+            let map = self.read_map(t, group, false)?;
+            // The filler cleans the source images before prepare returns.
+            if self.count.get() == self.groups {
+                self.release_projection()?;
+            }
+            // Missing or full temporary storage falls back to projecting again.
+            if let Some(m) = &map
+                && let Ok(saved) = Projection::save(m)
+            {
+                self.projected.borrow_mut().insert(key, saved);
+            }
+            return Ok(map);
+        }
+        if let Some(saved) = self.projected.borrow_mut().remove(&key) {
+            if self.filler.card.is_some() {
+                self.filler.net.take();
+            }
+            if let Ok(map) = saved.read() {
+                return Ok(Some(map));
+            }
         }
         self.read_map(t, group, false)
     }
@@ -317,6 +405,12 @@ impl paint::Source for Input<'_> {
             Some(a) => stock(a, g).map_err(invalid),
             None => Ok(None),
         }
+    }
+    fn support(&mut self, t: &Texture, mask: &[u8]) -> paint::Result<()> {
+        self.finish
+            .get_mut()
+            .support(&t.name, mask)
+            .map_err(invalid)
     }
     fn save(&mut self, t: &Texture, image: Picture) -> paint::Result<()> {
         let (rgb, alpha) = match image {
@@ -384,9 +478,11 @@ impl Paint<'_> {
             targets: self.targets,
             d: p.d,
             surf: p.surf,
+            salience: &scene.salience,
             wt: p.wt,
             proj: RefCell::new(Some(self.proj)),
             cache: RefCell::new(None),
+            projected: RefCell::default(),
             finish: RefCell::new(finish),
             progress,
             sheets: Vec::new(),
@@ -396,6 +492,7 @@ impl Paint<'_> {
         };
         io.progress.next("project");
         let prepared = paint::prepare(scene, &plan, skins, &io, &lama)?;
+        lama.net.take();
         io.finish.get_mut().close();
         io.progress.next("paint");
         let times = prepared.compose(scene, &plan, skins, &mut io, &lama)?;
@@ -409,7 +506,8 @@ impl Paint<'_> {
                 .chain(plan.details.iter().map(|d| &d.texture))
                 .position(|t| t.name == s.name)
         });
-        let layers = io.finish.into_inner().into_layers();
+        let mut layers = io.finish.into_inner().into_layers();
+        layers.retain(|l| io.sheets.iter().any(|(s, _)| s.name == l.name));
         let sheets: Result<Vec<Sheet>> = io
             .sheets
             .into_iter()
@@ -425,4 +523,30 @@ impl Paint<'_> {
             .collect();
         Ok((sheets?, layers))
     }
+}
+
+#[test]
+fn projected_group_round_trip() -> io::Result<()> {
+    let map = Map {
+        size: Grid { w: 4, h: 2 },
+        px: vec![0, 3],
+        tri: vec![7, 11],
+        b: vec![[8, 13], [3, 4]],
+        wt: vec![-1, 23],
+        w: vec![[0, 0], [65534, 1]],
+        sure: vec![1],
+        rim: vec![[1, 0], [2, 1], [4, 0]],
+        openness: vec![(0, 0.5)],
+    };
+    let restored = Projection::save(&map)?.read()?;
+    assert_eq!(restored.size.len(), 8);
+    assert_eq!(restored.px, map.px);
+    assert_eq!(restored.tri, map.tri);
+    assert_eq!(restored.b, map.b);
+    assert_eq!(restored.wt, map.wt);
+    assert_eq!(restored.w, map.w);
+    assert_eq!(restored.sure, map.sure);
+    assert_eq!(restored.rim, map.rim);
+    assert!(restored.openness.is_empty());
+    Ok(())
 }

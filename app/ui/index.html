@@ -273,7 +273,7 @@ function renderRow(r) {
   find('.track').hidden = !progress
   find('.track').setAttribute('aria-label',r.name)
   find('.track').setAttribute('aria-valuenow',percent)
-  find('.track div').style.width = percent+'%'
+  find('.track div').style.width = (100*r.progress)+'%'
   find('details').hidden = !failed
   find('summary').textContent = t('details')
   find('pre').textContent = r.details || ''

@@ -2,6 +2,7 @@ use super::*;
 use gpu::Camera;
 use mask::Mask;
 use rayon::prelude::*;
+use std::io::{Read, Seek, Write};
 
 #[derive(Default, Clone, Copy)]
 pub struct Vote {
@@ -98,6 +99,7 @@ struct Tile {
     end: usize,
     cache: Option<Runs>,
     gpu: Option<gpu::wgpu::Buffer>,
+    spill: Option<Spill>,
 }
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
@@ -106,6 +108,45 @@ pub struct Run {
     data: [Sample; 32],
 }
 struct Runs(Vec<Run>);
+
+// Colours and guards change between rounds, intersections do not. Keep only
+// covered runs and recast if the system temporary directory is unavailable.
+struct Spill {
+    file: std::fs::File,
+    count: usize,
+    blocks: Vec<u64>,
+}
+// Group 128 consecutive cells. A shared block still needs the exact test,
+// but a disjoint tile can skip both the disk read and the graphics upload.
+fn blocks(cells: usize, indices: impl Iterator<Item = usize>) -> Vec<u64> {
+    let mut out = vec![0; cells.div_ceil(128 * 64)];
+    for cell in indices {
+        let k = cell / 128;
+        out[k / 64] |= 1 << (k % 64);
+    }
+    out
+}
+impl Spill {
+    fn save(runs: &Runs, layout: &[Layout]) -> std::io::Result<Self> {
+        let mut file = tempfile::tempfile()?;
+        file.write_all(bytemuck::cast_slice(&runs.0))?;
+        Ok(Self {
+            file,
+            count: runs.0.len(),
+            blocks: blocks(
+                layout.iter().map(|l| l.cells()).sum(),
+                runs.samples().map(|(_, s)| s.cell(layout)),
+            ),
+        })
+    }
+    fn load(&mut self) -> std::io::Result<Runs> {
+        self.file.rewind()?;
+        let mut runs = vec![<Run as bytemuck::Zeroable>::zeroed(); self.count];
+        self.file.read_exact(bytemuck::cast_slice_mut(&mut runs))?;
+        Ok(Runs(runs))
+    }
+}
+
 pub struct Views<'a> {
     compact: Option<compact::Compact<'a>>,
     tiles: Vec<Tile>,
@@ -147,6 +188,7 @@ impl<'a> Views<'a> {
                     end: ((y1 - y0) * w) as usize,
                     cache: None,
                     gpu: None,
+                    spill: None,
                 });
             }
         }
@@ -336,19 +378,46 @@ impl<'a> Views<'a> {
         &mut self,
         m: &Input,
         focus: Option<&gpu::wgpu::Buffer>,
+        active: &[u32],
+        mut progress: impl FnMut(f64),
         mut f: impl FnMut(&Tile, &Runs),
     ) -> Result<()> {
-        for t in &mut self.tiles {
+        let count = self.tiles.len();
+        let selected = blocks(
+            active.len() * 32,
+            active
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &bits)| (bits != 0).then_some(i * 32)),
+        );
+        for (i, t) in self.tiles.iter_mut().enumerate() {
+            progress(i as f64 / count as f64);
             if let Some(r) = &t.cache {
                 if !r.0.is_empty() {
                     f(t, r)
                 }
                 continue;
             }
+            if let Some(s) = &t.spill
+                && !selected.is_empty()
+                && !s.blocks.iter().zip(&selected).any(|(a, b)| a & b != 0)
+            {
+                continue;
+            }
+            let saved = t.spill.as_mut().and_then(|s| s.load().ok());
+            if focus.is_none()
+                && let Some(r) = &saved
+            {
+                f(t, r);
+                continue;
+            }
             if let Some(c) = &mut self.compact {
                 let temp;
                 let b = if let Some(ref b) = t.gpu {
                     b
+                } else if let Some(r) = saved {
+                    temp = c.card.storage(&r.0)?;
+                    &temp
                 } else {
                     let Some(buffer) = c.scan(m, t.cam)? else {
                         t.cache = Some(Runs(vec![]));
@@ -374,7 +443,11 @@ impl<'a> Views<'a> {
                 };
                 let mut data = c.card.read::<Run>(b)?;
                 data.sort_unstable_by_key(|a| a.start);
-                f(t, &Runs(data));
+                let data = Runs(data);
+                if t.gpu.is_none() && focus.is_none() {
+                    t.spill = Spill::save(&data, m.layout).ok();
+                }
+                f(t, &data);
             } else {
                 let r = t.scan(m)?;
                 if !r.0.is_empty() {
@@ -387,6 +460,8 @@ impl<'a> Views<'a> {
                 {
                     t.cache = Some(r);
                     self.bytes += size;
+                } else {
+                    t.spill = Spill::save(&r, m.layout).ok();
                 }
             }
         }
@@ -405,6 +480,7 @@ impl<'a> Views<'a> {
         m: &Input,
         n: usize,
         previous: Option<(Votes, Vec<u32>)>,
+        mut progress: impl FnMut(f64),
     ) -> Result<Votes> {
         let mut dirty = Vec::<u32>::new();
         let mut votes = if let Some((mut v, changed)) = previous
@@ -413,12 +489,18 @@ impl<'a> Views<'a> {
             // A guard or colour change affects votes in the neighbouring camera
             // pixels. Recount the corresponding cells in *all* views.
             dirty = vec![0; changed.len()];
-            self.visit(m, Some(&filter), |_, r| {
-                for (_, s) in r.samples() {
-                    let k = s.cell(m.layout);
-                    dirty[k / 32] |= 1 << (k % 32);
-                }
-            })?;
+            self.visit(
+                m,
+                Some(&filter),
+                &changed,
+                |x| progress(x * 0.3),
+                |_, r| {
+                    for (_, s) in r.samples() {
+                        let k = s.cell(m.layout);
+                        dirty[k / 32] |= 1 << (k % 32);
+                    }
+                },
+            )?;
             for (i, &bits) in dirty.iter().enumerate() {
                 let mut x = bits;
                 while x != 0 {
@@ -438,55 +520,68 @@ impl<'a> Views<'a> {
         };
         let dirs = self.dirs;
         let near = self.near;
-        self.visit(m, focus.as_ref(), |t, r| {
-            let v = View::make(t, r, m, near);
-            let d = dirs[t.look];
-            for (i, a) in r.samples() {
-                if !(t.first..t.end).contains(&i) {
-                    continue;
-                }
-                let cos = m.dcs.normals[a.face as usize].dot(d).abs();
-                if cos <= 0.5 {
-                    continue;
-                }
-                let w = cos * cos * worth(d);
-                let faint = v.faint.at(i);
-                let bad = v.bad.at(i);
-                if !faint && !v.ok.at(i) {
-                    continue;
-                }
-                let cell = a.cell(m.layout);
-                if !dirty.is_empty() && dirty[cell / 32] >> (cell % 32) & 1 == 0 {
-                    continue;
-                }
-                let s = votes.add(cell);
-                if faint {
-                    s.run += w
-                }
-                let rank = if bad {
-                    s.yes += w;
-                    3
-                } else if faint {
-                    2
-                } else {
-                    s.no += w;
-                    1
-                };
-                let prev = s.best >> 29;
-                if rank > prev
-                    || rank == prev && {
-                        let u = dirs[s.look()];
-                        let c = m.dcs.normals[(s.best & 0xffffff) as usize].dot(u);
-                        w > c * c * worth(u)
+        let offset = if dirty.is_empty() { 0. } else { 0.3 };
+        self.visit(
+            m,
+            focus.as_ref(),
+            &dirty,
+            |x| progress(offset + (1. - offset) * x),
+            |t, r| {
+                let v = View::make(t, r, m, near);
+                let d = dirs[t.look];
+                for (i, a) in r.samples() {
+                    if !(t.first..t.end).contains(&i) {
+                        continue;
                     }
-                {
-                    s.best = a.face | ((t.look as u32) << 24) | (rank << 29)
+                    let cos = m.dcs.normals[a.face as usize].dot(d).abs();
+                    if cos <= 0.5 {
+                        continue;
+                    }
+                    let w = cos * cos * worth(d);
+                    let faint = v.faint.at(i);
+                    let bad = v.bad.at(i);
+                    if !faint && !v.ok.at(i) {
+                        continue;
+                    }
+                    let cell = a.cell(m.layout);
+                    if !dirty.is_empty() && dirty[cell / 32] >> (cell % 32) & 1 == 0 {
+                        continue;
+                    }
+                    let s = votes.add(cell);
+                    if faint {
+                        s.run += w
+                    }
+                    let rank = if bad {
+                        s.yes += w;
+                        3
+                    } else if faint {
+                        2
+                    } else {
+                        s.no += w;
+                        1
+                    };
+                    let prev = s.best >> 29;
+                    if rank > prev
+                        || rank == prev && {
+                            let u = dirs[s.look()];
+                            let c = m.dcs.normals[(s.best & 0xffffff) as usize].dot(u);
+                            w > c * c * worth(u)
+                        }
+                    {
+                        s.best = a.face | ((t.look as u32) << 24) | (rank << 29)
+                    }
                 }
-            }
-        })?;
+            },
+        )?;
         Ok(votes)
     }
-    pub fn score(&mut self, m: &Input, labels: &Labels, count: usize) -> Result<Vec<Scores>> {
+    pub fn score(
+        &mut self,
+        m: &Input,
+        labels: &Labels,
+        count: usize,
+        progress: impl FnMut(f64),
+    ) -> Result<Vec<Scores>> {
         let mut out = vec![[0.; 12]; count];
         let mut one = vec![[0.; 6]; count];
         let mut look = 0;
@@ -502,7 +597,7 @@ impl<'a> Views<'a> {
         };
         let filter = self.filter(&labels.bits)?;
         let near = self.near;
-        self.visit(m, filter.as_ref(), |t, r| {
+        self.visit(m, filter.as_ref(), &labels.bits, progress, |t, r| {
             if t.look != look {
                 flush(look, &mut one);
                 look = t.look
@@ -562,4 +657,30 @@ fn difference(a: Pixel, b: Pixel) -> f32 {
             (f(x) - f(y)).to_f32().abs()
         })
         .fold(0., f32::max)
+}
+
+#[test]
+fn covered_runs_can_be_revisited() -> std::io::Result<()> {
+    let mut run = Run {
+        start: 64,
+        data: [Sample::default(); 32],
+    };
+    run.data[13].pixel = 111;
+    run.data[13].sheet = 1;
+    let mut spill = Spill::save(
+        &Runs(vec![run]),
+        &[Layout {
+            w: 128,
+            h: 128,
+            base: 0,
+        }],
+    )?;
+    assert_eq!(spill.blocks, vec![1]);
+    assert_eq!(blocks(8193, [127, 128, 8192].into_iter()), vec![3, 1]);
+    for _ in 0..2 {
+        let r = spill.load()?;
+        assert_eq!(r.0[0].start, 64);
+        assert_eq!(r.0[0].data[13].pixel, 111);
+    }
+    Ok(())
 }

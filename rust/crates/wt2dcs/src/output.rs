@@ -17,7 +17,11 @@ pub fn improve(
     skins: &paint::Skins,
     tg: &Targets,
     sheets: &mut [Sheet],
+    progress: &Progress,
 ) -> Result<()> {
+    if !sheets.iter().any(|s| s.alpha.is_none()) {
+        return Ok(());
+    }
     let mut paints = vec![];
     let wm = skins
         .iter()
@@ -76,7 +80,23 @@ pub fn improve(
         materials: &dm,
         double_sided: false,
     };
-    let taken = repair::improve_with_stock(card, wt, &paints, dcs, &mut pics, load, |_| {})?;
+    let mut last = std::time::Instant::now();
+    let taken = repair::improve_with_progress(
+        card,
+        wt,
+        &paints,
+        dcs,
+        &mut pics,
+        repair::DEFAULT_ROUNDS,
+        load,
+        |_| {},
+        |part| {
+            if part == 1. || last.elapsed() >= std::time::Duration::from_millis(500) {
+                progress.fraction(part);
+                last = std::time::Instant::now();
+            }
+        },
+    )?;
     eprintln!("accepted {} repairs", taken.len());
     for r in taken {
         eprintln!("{} {r:?}", sheets[r.texture].name)
@@ -118,6 +138,12 @@ pub fn finish(tg: &Targets, layers: &[Layer], dir: &Path) -> Result<Vec<String>>
             continue;
         };
         let stock = t.rough.as_ref().and_then(|s| s.read().ok());
+        if stock.is_none() && t.rough.is_some() {
+            eprintln!(
+                "Cannot read the stock RoughMet for {}. Keeping the existing finish.",
+                l.name
+            );
+        }
         let file = format!("wt_{}_RoughMet.dds", l.name);
         if !convert::valid_name(&file) {
             return Err("Invalid DCS texture name".into());
@@ -136,6 +162,14 @@ fn description(t: &Targets, sheets: &[Sheet], rough: &[String], name: &str) -> S
         let ch = if s.alpha.is_some() { 3 } else { 0 };
         for m in &s.materials {
             lines.push(format!("\t{{\"{m}\", {ch}, \"wt_{}\", false}};", s.name))
+        }
+    }
+    for target in &t.textures {
+        if target.skin && target.stock.is_none() && sheets.iter().any(|s| s.name == target.out) {
+            lines.push(format!(
+                "\t-- No readable stock for {}. Used the existing fill.",
+                target.out
+            ));
         }
     }
     let paints: Vec<_> = sheets
@@ -320,6 +354,16 @@ fn lua_order_and_line_endings() {
         },
         alpha: None,
     };
+    let unavailable = Targets {
+        textures: vec![dcs_read::Target {
+            out: "base".into(),
+            skin: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let warning = description(&unavailable, std::slice::from_ref(&s), &[], "N");
+    assert!(warning.contains("-- No readable stock for base."));
     assert_eq!(
         description(&t, &[s], &["base".into()], "N"),
         "livery = {\r\n\t{\"part\", 0, \"wt_base\", false};\r\n\t{\"part\", ROUGHNESS_METALLIC, \"wt_base_RoughMet\", false};\r\n\t{\"a\", 3, \"empty\", true};\r\n\t{\"z\", 3, \"empty\", true};\r\n\t{\"b\", 0, \"empty\", true};\r\n\t{\"g\", NORMAL_MAP, \"m\", true};\r\n}\r\nname = \"N\"\r\n"

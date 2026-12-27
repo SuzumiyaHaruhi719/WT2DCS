@@ -34,6 +34,17 @@ Each step reads what the step before wrote, so each can be built and compared al
 | `fit` | align | both models -> a new fit | median distance not worse |
 | `wt2dcs` | run, __init__, serve | command line, one JSON object per line for the window | - |
 
+## Skin projection and stock textures
+
+These changes deliberately depart from the Python reference. The plain comparison uses the chosen paint and a five-pixel border over the original DCS picture. The edge uses the nearest painted colour with weight `1 - distance / 6` out to five pixels. It applies to diffuse RGB and the green and blue RoughMet channels. DCS supplies the red shading channel.
+
+- `project/src/raster.rs` links triangles sharing corners in **both** aircraft and UV coordinates. When distant surfaces cover the same texel, it compares the connected areas weighted by exterior visibility before splitting the map into four groups. Hidden geometry yields to visible geometry. Equal areas retain the existing vote. Symmetric parts that share a texture still cannot carry independent markings.
+- `project/src/refine.rs` reduces sideways drift on rounded dorsal panels. It eases from the normal projection toward a vertical sample where the two slopes agree. Changes of part or material, sharp turns, offsets from the local surface and explicit redirects block the correction. An isolated source over 20 cm away needs three local neighbours pointing back to the same smooth surface before it is discarded.
+- `paint/src/atlas.rs` compares each missing region's edge against painted neighbours and empty space. It also counts nearby WT triangles facing the panel. At least half the region needs that contact, or the painted boundary must be at least as long as the exposed boundary and the island must have at least as much paint as the gap. Fill only uses the island's own donors. A fully occluded face behind a closed lid keeps stock even when a ray hits the WT lid.
+- `wt2dcs/src/finish.rs` carries the diffuse decision to RoughMet at its output resolution. The edge remains five pixels wide. A material with no paint keeps its DCS binding. With no readable stock picture the corresponding channel retains the previous fill. The converter logs missing diffuse textures and records that fallback in the generated Lua.
+
+For regression tests compare the open and closed air brake, since a closed view hides most of the well. Measure source positions separately from RGB. A repeated colour can hide a distant hit. Compare encoded bytes by BC7 block, allowing for the Lanczos filter footprint at every mip level.
+
 ## Rules for all crates
 
 - **Memory.** One texture at a time. Pictures are bytes (`u8`), never floats kept for later; floats only for the texels a pass is working on. Game packs and model files are memory-mapped. No

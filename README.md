@@ -35,6 +35,8 @@ The DCS aircraft must be installed. `wt2dcs list` shows what the program finds o
 
 The flaws come from comparing 111 finished liveries with War Thunder in rendered pictures. Most aircraft were checked with one livery. More were checked for the F-15C and F-15EX (11 each), Su-27 (10), J-11A (9), F-16C and Su-33 (4 each) and F/A-18C (2). "–" means no wrong spot of 20 cm² or more was found. Smaller ones are possible, and another skin can show flaws that these did not.
 
+On the F-15C, ModelViewer can show black spots, white edges and a torn strip from the DCS damage layer even with a stock livery.
+
 ### Jets
 
 | DCS aircraft | War Thunder skins of | Known flaws |
@@ -48,7 +50,7 @@ The flaws come from comparing 111 finished liveries with War Thunder in rendered
 | F-5E FC | F-5E, F-5E (AIDC) | – |
 | F-14A-135-GR, Early, F-14A-95-GR | F-14A Early, F-14A IRIAF | The coloured strip in the slat gap under the wings is missing. On the 135-GR the border between body and nozzles differs. |
 | F-14B, F-14B(U) | F-14B | The fairings on top of the fins are blotchy. Colours are off by a few centimetres at the wing roots. Dark grooves beside the spine. |
-| F-15C | F-15C MSIP II, F-15J, F-15C GE | Flare covers under the fuselage get one colour or a grid. The light strips on nose and tail booms and the wing tip edges share texture between left and right, so one side can have the wrong colour. Reported and being looked into: with the air brake open, its bay shows one plain colour. |
+| F-15C | F-15C MSIP II, F-15J, F-15C GE | Flare covers under the fuselage get one colour or a grid. The light strips on nose and tail booms and the wing tip edges share texture between left and right, so one side can have the wrong colour. |
 | F-15E | F-15E | – |
 | F-15EX (mod) | F-15EX, F-15I, F-15E | Flare covers as on the F-15C. Colour differs at the ends of the tail booms and beside the grilles behind the cockpit. |
 | F-16C bl.50 | F-16C Block 50 | The colour border above the air intake is a few centimetres off. The flare dispenser grid and a narrow edge at the tail differ. |
@@ -63,7 +65,7 @@ The flaws come from comparing 111 finished liveries with War Thunder in rendered
 | MiG-15bis, MiG-15bis FC | MiG-15bis, MiG-15bis ISh | – |
 | MiG-19P | MiG-19PT, MiG-19S | – |
 | MiG-21bis | MiG-21bis, MiG-21bis-SAU | The ring inside the nose intake has the airframe colour instead of dark grey. A light patch at the nozzle. |
-| MiG-29A, MiG-29G, MiG-29 Fulcrum | MiG-29 (9-12), MiG-29G | Reported and being looked into: pieces of the pattern can break up behind the canopy and next to the round opening on the spine. |
+| MiG-29A, MiG-29G, MiG-29 Fulcrum | MiG-29 (9-12), MiG-29G | – |
 | MiG-29S | MiG-29 (9-13) | A bare metal ring and a dark edge at the engine nozzles. |
 | Mirage F1BE, CE, EE, C, C-200 | Mirage F1C, F1C-200, F1CT | – |
 | Su-25 | Su-25 | – |

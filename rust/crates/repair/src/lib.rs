@@ -89,6 +89,8 @@ pub struct Decision<'a> {
     pub panels: &'a [Vec<Pixel>; 3],
     pub changes: &'a [patch::Change],
 }
+pub const DEFAULT_ROUNDS: [usize; 2] = [3, 2];
+
 pub fn improve(
     card: Option<&Card>,
     wt: Model,
@@ -111,7 +113,17 @@ pub fn improve_with_stock(
     load: impl FnMut(usize) -> Result<Option<soup::Rgb>>,
     observe: impl FnMut(Decision),
 ) -> Result<Vec<Repair>> {
-    improve_rounds(card, wt, paints, dcs, pics, 3, 2, load, observe)
+    improve_with_progress(
+        card,
+        wt,
+        paints,
+        dcs,
+        pics,
+        DEFAULT_ROUNDS,
+        load,
+        observe,
+        |_| {},
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -123,8 +135,34 @@ pub fn improve_rounds(
     pics: &mut [Texture],
     rounds: usize,
     close: usize,
+    load: impl FnMut(usize) -> Result<Option<soup::Rgb>>,
+    observe: impl FnMut(Decision),
+) -> Result<Vec<Repair>> {
+    improve_with_progress(
+        card,
+        wt,
+        paints,
+        dcs,
+        pics,
+        [rounds, close],
+        load,
+        observe,
+        |_| {},
+    )
+}
+
+/// Report the completed fraction of the search, including rounds skipped on convergence.
+#[allow(clippy::too_many_arguments)]
+pub fn improve_with_progress(
+    card: Option<&Card>,
+    wt: Model,
+    paints: &[Image],
+    dcs: Model,
+    pics: &mut [Texture],
+    [rounds, close]: [usize; 2],
     mut load: impl FnMut(usize) -> Result<Option<soup::Rgb>>,
     mut observe: impl FnMut(Decision),
+    mut progress: impl FnMut(f64),
 ) -> Result<Vec<Repair>> {
     if pics.is_empty() {
         return Ok(Vec::new());
@@ -148,6 +186,7 @@ pub fn improve_rounds(
     let layout = layouts(pics)?;
     let n = layout.iter().map(|l| l.cells()).sum();
     let wt = Surface::new(&wt, paints.len(), None, true, card)?;
+    progress(0.01);
     let dcs = Surface::new(
         &dcs,
         pics.len(),
@@ -162,6 +201,7 @@ pub fn improve_rounds(
         .zip(&layout)
         .enumerate()
         .map(|(i, (p, &l))| {
+            progress(0.02 + 0.08 * i as f64 / pics.len() as f64);
             let rgb = load(i)?;
             Ok(guard::guard(
                 p,
@@ -170,6 +210,8 @@ pub fn improve_rounds(
             ))
         })
         .collect::<Result<_>>()?;
+    progress(0.1);
+    let total = rounds as f64 + close as f64;
     let mut round = 0u8;
     for (near, most) in [(false, rounds), (true, close)] {
         if most == 0 {
@@ -178,6 +220,8 @@ pub fn improve_rounds(
         let mut views = views::Views::new(dcs.bounds, near);
         let mut previous = None;
         for step_idx in 0..most {
+            let index = if near { rounds as f64 } else { 0. } + step_idx as f64;
+            let mut report = |part: f64| progress(0.1 + 0.9 * ((index + part) / total));
             let current_round = round;
             round = round.saturating_add(1);
             macro_rules! input {
@@ -197,17 +241,23 @@ pub fn improve_rounds(
             {
                 views.upload(c, &input!())?
             }
-            let votes = views.vote(&input!(), n, previous.take())?;
+            let votes = views.vote(&input!(), n, previous.take(), |x| report(x * 0.5))?;
             let mut labels = views::Labels::new(n);
-            let patches = patch::repaint(&input!(), &votes, &mut labels, &mut sheets)?;
+            let patches = patch::repaint(&input!(), &votes, &mut labels, &mut sheets, |x| {
+                report(0.5 + x * 0.1)
+            })?;
             if patches.len() == 1 {
                 break;
             }
-            let before = views.score(&input!(), &labels, patches.len())?;
+            let before = views.score(&input!(), &labels, patches.len(), |x| {
+                report(0.6 + x * 0.12)
+            })?;
             for p in &patches {
                 p.apply(pics, true)
             }
-            let result = views.score(&input!(), &labels, patches.len());
+            let result = views.score(&input!(), &labels, patches.len(), |x| {
+                report(0.72 + x * 0.12)
+            });
             for p in &patches {
                 p.apply(pics, false)
             }
@@ -223,7 +273,9 @@ pub fn improve_rounds(
                 .collect();
             candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
             let mut take = Vec::new();
-            for (i, b, a, sure) in candidates {
+            let count = candidates.len();
+            for (j, (i, b, a, sure)) in candidates.into_iter().enumerate() {
+                report(0.84 + 0.1 * j as f64 / count as f64);
                 let patch = &patches[i];
                 let texture = patch.texture;
                 let p = &pics[texture];
@@ -326,6 +378,7 @@ pub fn improve_rounds(
                     if !yes {
                         continue;
                     }
+                    report(0.94 + 0.06 * i as f64 / pics.len() as f64);
                     let rgb = load(i)?;
                     let Some(stock) = pics[i].stock.or_else(|| rgb.as_ref().map(Image::from))
                     else {
@@ -351,6 +404,7 @@ pub fn improve_rounds(
             c.wait()?;
         }
     }
+    progress(1.);
     Ok(done)
 }
 #[cfg(test)]
@@ -397,7 +451,8 @@ mod tests {
             height: 128,
             pixels,
         };
-        let repairs = improve(
+        let mut steps = vec![];
+        let repairs = improve_with_progress(
             None,
             panel(),
             &[image(&paint)],
@@ -409,8 +464,14 @@ mod tests {
                 stock: Some(image(&stock)),
                 alpha: None,
             }],
+            DEFAULT_ROUNDS,
+            |_| Ok(None),
             |_| {},
+            |x| steps.push(x),
         )?;
+        assert!(steps.len() > 18);
+        assert!(steps.windows(2).all(|w| w[0] <= w[1]));
+        assert_eq!(steps.last(), Some(&1.));
         assert!(!repairs.is_empty());
         for y in 48..80 {
             for x in 24..48 {

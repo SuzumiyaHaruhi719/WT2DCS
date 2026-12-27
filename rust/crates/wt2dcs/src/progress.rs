@@ -82,7 +82,9 @@ impl Progress {
         self.update(0, 1);
     }
     pub fn update(&self, i: usize, n: usize) {
-        let part = i as f64 / n.max(1) as f64;
+        self.fraction(i as f64 / n.max(1) as f64);
+    }
+    pub fn fraction(&self, part: f64) {
         let index = self.observed.len();
         let measured = self.steps.iter().all(|s| {
             self.history
@@ -93,9 +95,14 @@ impl Progress {
             let total = self.steps.iter().map(|s| self.history[s]).sum::<f64>();
             let left = self.steps[index..]
                 .iter()
-                .map(|s| self.history[s])
-                .sum::<f64>()
-                - part * self.history.get(&self.step).copied().unwrap_or_default();
+                .map(|s| {
+                    if s == &self.step {
+                        (1. - part) * self.history[s]
+                    } else {
+                        self.history[s]
+                    }
+                })
+                .sum::<f64>();
             (1. - left / total, left.round() as u64)
         } else {
             ((index as f64 + part) / self.steps.len() as f64, 0)

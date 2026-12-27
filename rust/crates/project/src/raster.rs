@@ -71,6 +71,8 @@ pub struct Texture<'a> {
     pub ids: Vec<usize>,
     weak: Vec<bool>,
     shown: Vec<bool>,
+    // Only disputed texels have an owner. All others keep the stable winner order.
+    owners: Vec<Option<Box<[u32; BLOCK]>>>,
 }
 fn weak(d: &Mesh, surf: &Surfaces, uv: &[[Vec2; 3]], ids: &[usize]) -> Vec<bool> {
     let mut out = if d.hidden.is_empty() {
@@ -169,6 +171,64 @@ fn band(
         }
     }
 }
+// The lower bound between the two triangles leaves shared edges alone.
+fn separate(a: [Vec3; 3], b: [Vec3; 3]) -> bool {
+    let bounds = |[x, y, z]: [Vec3; 3]| (x.min(y).min(z), x.max(y).max(z));
+    let (lo, hi) = bounds(a);
+    let (p, q) = bounds(b);
+    (lo - q).max(p - hi).max(Vec3::ZERO).length_squared() > 0.2 * 0.2
+}
+
+fn exterior_area(
+    d: &Mesh,
+    ids: &[usize],
+    weak: &[bool],
+    surf: &Surfaces,
+    salience: &[f32],
+) -> Vec<f64> {
+    // Link only corners shared in both spaces. Identical UVs alone can be
+    // metres apart. Quantisation joins duplicated vertices along a smooth seam.
+    let mut at = std::collections::HashMap::new();
+    let mut link: Vec<_> = (0..d.len()).collect();
+    fn root(link: &mut [usize], mut i: usize) -> usize {
+        while link[i] != i {
+            link[i] = link[link[i]];
+            i = link[i];
+        }
+        i
+    }
+    for &i in ids {
+        if weak[i] {
+            continue;
+        }
+        for (p, uv) in d.p[i].iter().zip(d.uv[i]) {
+            let key = (
+                (p * 10000.).round().as_ivec3(),
+                (uv * 100000.).round().as_ivec2(),
+            );
+            if let Some(&j) = at.get(&key) {
+                let a = root(&mut link, i);
+                let b = root(&mut link, j);
+                link[a.max(b)] = a.min(b);
+            } else {
+                at.insert(key, i);
+            }
+        }
+    }
+    drop(at);
+    let mut area = vec![0.; d.len()];
+    for &i in ids {
+        if !weak[i] {
+            let exposed = salience[i] / surf.sal[i].max(f32::EPSILON);
+            area[root(&mut link, i)] += surf.area[i] * exposed.clamp(0., 1.) as f64;
+        }
+    }
+    for &i in ids {
+        area[i] = area[root(&mut link, i)];
+    }
+    area
+}
+
 impl<'a> Texture<'a> {
     pub fn new(
         d: &'a Mesh,
@@ -177,6 +237,26 @@ impl<'a> Texture<'a> {
         size: [u32; 2],
         decal: bool,
         grouped: bool,
+    ) -> Result<Self> {
+        Self::build(d, surf, names, size, decal, grouped, None)
+    }
+    pub fn skin(
+        d: &'a Mesh,
+        surf: &Surfaces,
+        names: &[String],
+        size: [u32; 2],
+        salience: &[f32],
+    ) -> Result<Self> {
+        Self::build(d, surf, names, size, false, true, Some(salience))
+    }
+    fn build(
+        d: &'a Mesh,
+        surf: &Surfaces,
+        names: &[String],
+        size: [u32; 2],
+        decal: bool,
+        grouped: bool,
+        salience: Option<&[f32]>,
     ) -> Result<Self> {
         let [w, h] = size;
         if w == 0 || h == 0 || w > 8192 || h > 8192 {
@@ -195,7 +275,7 @@ impl<'a> Texture<'a> {
             d.hidden.clone()
         };
         let mut shown = vec![];
-        if grouped && ids.iter().any(|&i| weak[i]) {
+        if grouped && salience.is_none() && ids.iter().any(|&i| weak[i]) {
             shown.resize((w * h) as usize, false);
             for &i in &ids {
                 if !weak[i] {
@@ -210,13 +290,57 @@ impl<'a> Texture<'a> {
                     .all(|v| v.min_element() > -0.01 && v.max_element() < 1.01)
             })
         }
-        Ok(Self {
+        let mut t = Self {
             size,
             uv,
             ids,
             weak,
             shown,
-        })
+            owners: vec![],
+        };
+        if let Some(weights) = salience {
+            t.prefer_exterior(d, surf, weights);
+        }
+        Ok(t)
+    }
+    /// Resolve overlapping charts once, before projecting the four groups. A
+    /// hidden equipment face should not overwrite a larger exterior panel,
+    /// even when the two projections end up in different colour groups.
+    fn prefer_exterior(&mut self, d: &Mesh, surf: &Surfaces, salience: &[f32]) {
+        let area = exterior_area(d, &self.ids, &self.weak, surf, salience);
+        let len = (self.size[0] * self.size[1]) as usize;
+        let mut best = vec![u32::MAX; len];
+        self.owners = vec![None; len.div_ceil(BLOCK)];
+        for &i in &self.ids {
+            if self.weak[i] {
+                continue;
+            }
+            raster(self.uv[i], self.size, |k, _| {
+                let j = best[k] as usize;
+                if j == u32::MAX as usize {
+                    best[k] = i as u32;
+                } else if (area[i] - area[j]).abs() > 1e-6 && separate(d.p[i], d.p[j]) {
+                    if area[i] > area[j] {
+                        best[k] = i as u32;
+                    }
+                    self.owners[k / BLOCK].get_or_insert_with(|| Box::new([u32::MAX; BLOCK]))
+                        [k % BLOCK] = best[k];
+                }
+            });
+        }
+        // Reuse the owner raster to suppress hidden faces in all four groups.
+        if self.ids.iter().any(|&i| self.weak[i]) {
+            self.shown = best.into_iter().map(|v| v != u32::MAX).collect();
+        }
+    }
+    fn allows(&self, k: usize, i: usize) -> bool {
+        self.owners
+            .get(k / BLOCK)
+            .and_then(Option::as_ref)
+            .is_none_or(|b| {
+                let owner = b[k % BLOCK];
+                owner == u32::MAX || owner == i as u32
+            })
     }
     pub fn samples(&self, d: &Mesh, surf: &Surfaces, group: Option<u8>) -> Vec<Sample> {
         let mut order: Vec<_> = self
@@ -255,7 +379,9 @@ impl<'a> Texture<'a> {
                 let mut local = Winners::new((hi - lo) * w as usize);
                 for i in bin {
                     band(self.uv[i], self.size, lo as i32..hi as i32, |k, v| {
-                        if !self.weak[i] || self.shown.is_empty() || !self.shown[k] {
+                        if (!self.weak[i] || self.shown.is_empty() || !self.shown[k])
+                            && self.allows(k, i)
+                        {
                             local.put(k - lo * w as usize, i, v, true)
                         }
                     })
@@ -303,7 +429,9 @@ impl<'a> Texture<'a> {
                 let [u, v, z] = weights;
                 let q = (u * t[0] + v * t[1] + z * t[2]).floor().as_ivec2();
                 let k = (q.y.rem_euclid(h as i32) * w as i32 + q.x.rem_euclid(w as i32)) as usize;
-                winners.put(k, f, [u as f32, v as f32], false)
+                if self.allows(k, f) {
+                    winners.put(k, f, [u as f32, v as f32], false)
+                }
             }
         }
         winners.samples()
@@ -316,4 +444,37 @@ fn wrap_and_shared_edge() {
         hits.push(j)
     });
     assert_eq!(hits, [0, 2, 3]);
+}
+
+#[test]
+fn disputed_texels_prefer_exposed_area_across_groups() {
+    let face = [Vec3::ZERO, Vec3::X, Vec3::Y];
+    let mut d = Mesh {
+        p: vec![face, face.map(|v| v + 3. * Vec3::X)],
+        uv: vec![[Vec2::ZERO, Vec2::X, Vec2::Y]; 2],
+        mat: vec![0, 0],
+        mats: vec!["skin".into()],
+        ..Default::default()
+    };
+    let mut s = Surfaces {
+        area: vec![0.5, 0.5],
+        n: vec![Vec3::Z; 2],
+        sal: vec![3., 4.],
+        group: vec![0, 1],
+        fin: vec![false; 2],
+    };
+    let winner = |d: &Mesh, s: &Surfaces| {
+        let t = Texture::skin(d, s, &d.mats, [8, 8], &[3., 0.4]).unwrap();
+        [0, 1].map(|g| !t.samples(d, s, Some(g)).is_empty())
+    };
+    assert_eq!(winner(&d, &s), [true, false]);
+    d.p[1] = face.map(|v| v + 0.1 * Vec3::Z);
+    assert_eq!(winner(&d, &s), [true, true]);
+    d.p[1] = face.map(|v| v + 3. * Vec3::X);
+    d.hidden = vec![true, false];
+    assert_eq!(winner(&d, &s), [false, true]);
+    d.hidden.clear();
+    s.group[1] = 0;
+    let t = Texture::skin(&d, &s, &d.mats, [8, 8], &[3., 0.4]).unwrap();
+    assert!(t.samples(&d, &s, Some(0)).iter().all(|r| r.face == 0));
 }

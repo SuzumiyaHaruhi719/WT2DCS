@@ -1,6 +1,5 @@
 use super::*;
 use glam::{DMat3, DVec2, DVec3};
-use gpu::Card;
 use npyz::npz::NpzArchive;
 use shape::{Plane, Sheet, Side};
 use std::time::Instant;
@@ -290,16 +289,7 @@ pub fn run(cmd: &str, name: &str, dst: &Path) -> Result<()> {
     } else {
         wt_read::model(&game("WT_GAME")?, unit)?
     };
-    let card = match env::var("WT2DCS_CARD").as_deref() {
-        Ok("cpu") => None,
-        Ok(i) => Some(Card::open(
-            Card::adapters(false)
-                .get(i.parse::<usize>()?)
-                .ok_or("adapter not found")?,
-            None,
-        )?),
-        Err(_) => Card::best().ok(),
-    };
+    let card = wt2dcs::selected_card()?;
     let card = card.as_ref();
     let start = Instant::now();
     if cmd == "fit" {

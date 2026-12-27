@@ -10,6 +10,7 @@ pub(crate) struct Layer {
     pub flags: Vec<u8>,
     pub labels: Option<Labels>,
     pub bits: Vec<u8>,
+    pub painted: Vec<bool>,
 }
 #[derive(Clone, Copy, Default)]
 struct Sample {

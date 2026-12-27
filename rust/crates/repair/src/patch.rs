@@ -146,9 +146,11 @@ pub fn repaint(
     votes: &Votes,
     labels: &mut views::Labels,
     sheets: &mut [Option<Vec<usize>>; 2],
+    mut progress: impl FnMut(f64),
 ) -> Result<Vec<Patch>> {
     let mut patches = vec![Patch::default()];
     for (id, &l) in m.layout.iter().enumerate() {
+        progress(id as f64 / m.layout.len() as f64);
         let layer = m.dcs.layer == Some(id);
         let (w, h) = (l.w / 2, l.h / 2);
         let base = l.base as usize;

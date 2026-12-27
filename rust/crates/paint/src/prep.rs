@@ -20,7 +20,7 @@ fn refined(m: &Rows) -> Vec<u8> {
         let i = m.row[p] as usize;
         (loose(i) && m.dot[i].abs() > 0.8) as u8
     });
-    let mut keep = g.map(|p| {
+    let candidate = g.map(|p| {
         let i = m.row[p] as usize;
         if !loose(i) {
             return 0;
@@ -44,38 +44,37 @@ fn refined(m: &Rows) -> Vec<u8> {
         1
     });
     drop(good);
-    let depth = g.box_filter(
+    // Encode shut candidates with the keep decision instead of a full depth image.
+    let mut keep = g.box_filter(
         15,
         |p| {
             let i = m.row[p] as usize;
             if loose(i) { [1., m.far[i]] } else { [0., 0.] }
         },
-        |_, [cnt, d]| d / cnt.max(1.),
+        |p, [cnt, d]| {
+            if candidate[p] == 0 {
+                return 0u8;
+            }
+            let i = m.row[p] as usize;
+            let a = d / cnt.max(1.);
+            if m.far[i] > a + 0.025 && m.far[i] > 2. * a {
+                return 0;
+            }
+            if m.open[i] < 0.45 {
+                return 2 * (m.open[i] >= 0.15 && m.far[i] < 0.008 && m.dot[i].abs() > 0.9) as u8;
+            }
+            1
+        },
     );
-    let mut shut = vec![0; g.len()];
-    for (p, x) in keep.iter_mut().enumerate() {
-        if *x == 0 {
-            continue;
-        }
-        let i = m.row[p] as usize;
-        let a = depth[p];
-        if m.far[i] > a + 0.025 && m.far[i] > 2. * a {
-            *x = 0;
-            continue;
-        }
-        if m.open[i] < 0.45 {
-            *x = 0;
-            shut[p] = (m.open[i] >= 0.15 && m.far[i] < 0.008 && m.dot[i].abs() > 0.9) as u8
+    drop(candidate);
+    if keep.contains(&2) {
+        let c = g.close(&g.map(|i| keep[i] & 1), 20);
+        for (x, y) in keep.iter_mut().zip(c) {
+            if *x == 2 {
+                *x = y;
+            }
         }
     }
-    drop(depth);
-    if shut.contains(&1) {
-        let c = g.close(&keep, 20);
-        for i in 0..keep.len() {
-            keep[i] |= shut[i] & c[i]
-        }
-    }
-    drop(shut);
     let deep = m.mask(|i| keep[m.at(i)] != 0 && m.far[i] > 0.025);
     if deep.contains(&1) {
         let lab = g.cc(&m.mask(|i| deep[m.at(i)] != 0 || keep[m.at(i)] == 0));
@@ -153,25 +152,27 @@ fn refined(m: &Rows) -> Vec<u8> {
     keep
 }
 fn strip(m: &Rows, s: &Skins) -> Vec<u8> {
-    let mut on = vec![false; m.len()];
     let mut nose = Vec::new();
-    let mut hits = Vec::new();
     for (i, h) in m.raw.iter().enumerate() {
         if !m.hit(i) {
             continue;
         }
         if skin(s, h.id).is_some_and(|t| !t.noses.is_empty() && t.noses[UV.repeat(h.uv)] != 0) {
-            on[i] = true;
             nose.push(i)
-        } else {
-            hits.push(i)
         }
     }
     if nose.is_empty() {
         return vec![0; m.g.len()];
     }
+    let mut on = vec![false; m.len()];
+    for &i in &nose {
+        on[i] = true;
+    }
+    let hits: Vec<_> = (0..m.len()).filter(|&i| !on[i] && m.hit(i)).collect();
     let tree = Tree::new(&m.wt, nose.iter().copied());
-    let line: Vec<_> = nearby(&m.wt, &hits, &m.wt, &nose, 0.025)
+    let near = nearby(&m.wt, &hits, &m.wt, &nose, 0.025);
+    drop((hits, nose));
+    let line: Vec<_> = near
         .par_iter()
         .filter_map(|&i| {
             let (d, j) = tree.near::<1>(m.wt[i], 0.025).first()?;

@@ -138,11 +138,12 @@ pub(crate) fn island(
     cover: &[u8],
     f: &mut Repair,
     only: Option<&[u8]>,
-    isl: &Labels,
-    n: &[usize],
+    (isl, n): (&Labels, &[usize]),
+    support: Option<&[u8]>,
 ) -> Result<()> {
     let g = Grid::of(im);
-    let missing = g.map(|i| cover[i] & (known[i] ^ 1));
+    let region = support.unwrap_or(cover);
+    let missing = g.map(|i| region[i] & (known[i] ^ 1));
     if !missing.contains(&1) {
         return Ok(());
     }
@@ -159,11 +160,24 @@ pub(crate) fn island(
     let mut redo = false;
     for (k, &b) in isl.boxes.iter().enumerate().skip(1) {
         let h = b.grid();
-        if !hit[k] || n[k] == 0 || n[k] == b.area || h.w.min(h.h) < 4 {
+        if !hit[k] || n[k] == 0 || n[k] == b.area {
             continue;
         }
         let at = |j| b.at(g, j);
         let src = h.map(|j| known[at(j)] & (isl.at(at(j)) == k) as u8);
+        if h.w.min(h.h) < 4 {
+            if support.is_none() {
+                continue;
+            }
+            let (_, near) = h.near(&src);
+            for (j, &q) in near.iter().enumerate() {
+                let p = at(j);
+                if isl.at(p) == k && missing[p] != 0 && q != u32::MAX {
+                    im.px[p] = im.px[at(q as usize)];
+                }
+            }
+            continue;
+        }
         let mut edge = h.map(|j| {
             let p = at(j);
             (isl.at(p) == k && known[p] == 0 && rim[holes.at(p)]) as u8
@@ -186,7 +200,7 @@ pub(crate) fn island(
                 redo = true
             }
         }
-        let hole = |j: usize| isl.at(at(j)) == k && edge[j] == 0 && known[at(j)] == 0;
+        let hole = |j: usize| isl.at(at(j)) == k && edge[j] == 0 && missing[at(j)] != 0;
         if !(0..h.len()).any(hole) {
             continue;
         }
@@ -233,7 +247,7 @@ pub(crate) fn island(
         }
     }
 
-    if redo && only.is_none() {
+    if redo && only.is_none() && support.is_none() {
         let band = g.dil(&g.map(|i| rim[holes.at(i)] as u8), 16);
         let near = g.within(cover, 16, |i| cover[i] == 0 && band[i] != 0);
         for (i, &j) in near.iter().enumerate() {
@@ -271,7 +285,7 @@ pub(crate) fn own(l: &mut choose::Layer, f: &mut Repair) -> Result<()> {
             continue;
         }
         let mut im = pic(g, std::mem::take(&mut l.cols[k]));
-        island(&mut im, &known, &cover, f, Some(&need), &isl, &cnt)?;
+        island(&mut im, &known, &cover, f, Some(&need), (&isl, &cnt), None)?;
         for (i, &v) in need.iter().enumerate() {
             if v != 0 {
                 l.mask[i] |= 1 << k
@@ -338,4 +352,50 @@ fn pull_matches_python_on_odd_edges() {
             [172, 155, 27]
         ]
     );
+}
+
+#[test]
+fn narrow_fill_stays_on_its_own_island() {
+    struct Unused;
+    impl Filler for Unused {
+        fn inpaint(&self, _: &mut Rgb, _: &[u8], _: usize) -> Result<()> {
+            panic!("tiny gaps do not use the model")
+        }
+    }
+    let mut repair = Repair {
+        model: &Unused,
+        elapsed: Duration::ZERO,
+    };
+    let g = Grid { w: 8, h: 1 };
+    let mut image = pic(g, vec![[43; 3]; 8]);
+    image.px[0] = [200, 10, 0];
+    image.px[7] = [0, 10, 200];
+    let cover = [1, 1, 1, 0, 0, 1, 1, 1];
+    let known = [1, 0, 0, 0, 0, 0, 0, 1];
+    let lab = g.cc(&cover);
+    let cnt = counts(&lab, &known);
+    island(
+        &mut image,
+        &known,
+        &cover,
+        &mut repair,
+        None,
+        (&lab, &cnt),
+        None,
+    )
+    .unwrap();
+    assert_eq!(image.px[2], [43; 3]);
+    island(
+        &mut image,
+        &known,
+        &cover,
+        &mut repair,
+        None,
+        (&lab, &cnt),
+        Some(&cover),
+    )
+    .unwrap();
+    assert_eq!(image.px[2], image.px[0]);
+    assert_eq!(image.px[5], image.px[7]);
+    assert_eq!(image.px[3], [43; 3]);
 }

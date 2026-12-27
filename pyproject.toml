@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=78,<82"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wt2dcs"
+version = "0.2.0"
+description = "Project War Thunder aircraft skins onto DCS World liveries"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = "GPL-3.0-only"
+license-files = ["LICENSE", "THIRD_PARTY.md", "src/wt2dcs/edmlib/LICENSE"]
+dependencies = [
+    "numpy>=2.2,<3",
+    "scipy>=1.15,<2",
+    "pillow>=11,<14",
+    "opencv-python-headless>=4.11,<6",
+    "numba>=0.61,<0.69",
+    "embreex>=4.0,<5",
+    "meshoptimizer==0.2.30a0",
+    "zstandard>=0.23,<0.27",
+    "pyooz==0.0.8",
+    "etcpak==0.9.15",
+    "warp-lang>=1.10,<1.21",
+    "torch==2.11.0+cu128",
+]
+
+[project.scripts]
+wt2dcs = "wt2dcs.__main__:main"
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+wt2dcs = ["fits/*.json.gz", "*.npz"]
+"wt2dcs.edmlib" = ["LICENSE"]

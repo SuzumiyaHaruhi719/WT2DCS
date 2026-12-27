@@ -1,0 +1,19 @@
+[package]
+name = "fill"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+soup.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+matrixmultiply = "0.3"
+rustfft = "6"
+memmap2.workspace = true
+bytemuck = "1"
+sha2 = "0.11"
+zip = {version = "8", default-features = false}
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "dx12", "vulkan", "wgsl"] }
+
+pollster = "0.4"

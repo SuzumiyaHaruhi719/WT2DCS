@@ -1,0 +1,28 @@
+[package]
+name = "wt2dcs-app"
+version.workspace = true
+edition = "2024"
+license = "GPL-3.0-only"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", default-features = false, features = ["wry", "common-controls-v6", "dynamic-acl", "custom-protocol"] }
+rfd = "0.15"
+tempfile = "3"
+winreg = "0.55"
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security",
+  "Win32_System_JobObjects", "Win32_System_Console", "Win32_System_Threading",
+  "Win32_System_Diagnostics_ToolHelp", "Win32_Globalization","Win32_UI_Shell","Win32_System_Com",
+] }
+
+wt2dcs = {path="../rust/crates/wt2dcs"}
+
+[[bin]]
+name = "wt2dcs"
+path = "src/main.rs"
+

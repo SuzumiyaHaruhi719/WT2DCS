@@ -1,0 +1,18 @@
+[package]
+name = "shape"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+soup.workspace=true
+gpu={path="../gpu"}
+wt-read={path="../wt-read"}
+dcs-read={path="../dcs-read"}
+glam.workspace=true
+rayon.workspace=true
+thiserror.workspace=true
+serde.workspace=true
+serde_json.workspace=true
+regex="1"
+flate2="1"

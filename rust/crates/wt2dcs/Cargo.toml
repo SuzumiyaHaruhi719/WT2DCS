@@ -1,0 +1,40 @@
+[package]
+name = "wt2dcs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+soup.workspace = true
+glam = {workspace=true,features=["bytemuck"]}
+serde_json.workspace = true
+zip = {version="2",default-features=false, features=["deflate"]}
+wt-read = {path="../wt-read"}
+dcs-read = {path="../dcs-read"}
+png = "0.18"
+bytemuck = "1"
+gpu={path="../gpu"}
+shape={path="../shape"}
+project={path="../project"}
+npyz={version="0.9",features=["npz"]}
+half={version="2",features=["bytemuck"]}
+fit={path="../fit"}
+
+clap = {version="4",features=["derive"]}
+serde.workspace = true
+rayon.workspace = true
+regex = "1"
+walkdir = "2"
+indexmap = "2"
+tempfile = "3"
+image = {version="0.25",default-features=false,features=["jpeg"]}
+base64 = "0.22"
+paint = {path="../paint"}
+repair = {path="../repair"}
+fill = {path="../fill"}
+dds = {path="../dds"}
+zstd = "0.13"
+
+[[bin]]
+name = "wt-probe"
+path = "src/main.rs"

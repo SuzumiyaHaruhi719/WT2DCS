@@ -1,0 +1,21 @@
+[package]
+name = "dcs-read"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+soup.workspace = true
+glam.workspace = true
+serde_json.workspace = true
+zip = {version="2",default-features=false, features=["deflate"]}
+thiserror.workspace = true
+memmap2.workspace = true
+serde.workspace = true
+regex = "1"
+walkdir = "2"
+wt-read = {path="../wt-read"}
+rayon.workspace = true
+indexmap = {version="2",features=["serde"]}
+encoding_rs = "0.8"
+bytemuck = "1"

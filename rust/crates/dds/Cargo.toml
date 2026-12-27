@@ -1,0 +1,12 @@
+[package]
+name = "dds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+soup.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+ctt-bc7enc-rdo = "0.7"
+bytemuck = "1"

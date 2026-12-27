@@ -1,0 +1,19 @@
+[package]
+name = "paint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+soup.workspace = true
+glam = { workspace = true, features = ["bytemuck"] }
+rayon.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex = "1"
+zstd = "0.13"
+bytemuck = "1"
+fill = { path = "../fill" }
+
+gpu = { path = "../gpu" }

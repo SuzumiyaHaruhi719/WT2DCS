@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src ipc: http://ipc.localhost; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>WT2DCS</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f6f5f2,#16181b);
+  --surface: light-dark(#fff,#1e2125);
+  --ink: light-dark(#1f2123,#e8e6e1);
+  --sub: light-dark(#6b6d70,#9a9a94);
+  --line: light-dark(#d9d9d6,#383b40);
+  --edge: light-dark(#b9bab9,#55595c);
+  --ok: light-dark(#297346,#87be92);
+  --accent: #d9822b;
+  font: 14px/1.5 "Segoe UI Variable","Microsoft YaHei UI",sans-serif;
+  font-variant-numeric: tabular-nums;
+  color:var(--ink); background:var(--bg);
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body,h1,h2,p {margin:0}
+body {height:100vh; display:flex; flex-direction:column; padding:0 32px; overflow:hidden}
+header,.flex,.pair,.tools,.status {display:flex; align-items:center; gap:12px}
+header {height:70px; flex:none; justify-content:space-between}
+header strong {font-weight:600; letter-spacing:.3px}
+svg {fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; flex:none}
+h1,h2,.heading {font-size:20px; line-height:1.4; font-weight:600}
+small,.small,.path,.status {font-size:12px; color:var(--sub)}
+button,input,select,dialog {font:inherit; color:inherit}
+button,input,select {border-radius:6px; border:1px solid var(--line); background:var(--surface); padding:7px 14px}
+button,select,summary,.switch {cursor:pointer}
+button {white-space:nowrap; transition:background-color 90ms,border-color 90ms}
+button:hover {border-color:var(--sub)}
+button:disabled {opacity:.5; cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible {outline:2px solid var(--ink); outline-offset:2px}
+button.plain {background:none; border-color:transparent; padding:6px; display:inline-flex; align-items:center; justify-content:center; gap:8px}
+button.plain:hover,button.plane:hover {background:var(--surface); border-color:var(--line)}
+button.primary {background:var(--accent); color:#16181b; border-color:transparent; font-weight:600; min-width:106px}
+button.primary:hover {border-color:var(--ink)}
+footer {flex:none; padding:10px 0 14px; text-align:center}
+main {flex:1; min-height:0; display:flex; flex-direction:column}
+#first {justify-content:safe center; align-items:center; padding-bottom:52px; overflow:auto}
+#first>section {width:min(100%,560px)}
+#first h1 {margin-bottom:24px}
+.pair {border-top:1px solid var(--line); padding:18px 0}
+.pair:last-child {border-bottom:1px solid var(--line)}
+.path {overflow-wrap:anywhere; margin-top:3px; user-select:text}
+.tick {color:var(--ok)}
+.grow {flex:1; min-width:0}
+.right {display:flex; justify-content:flex-end; margin-top:24px}
+#drop {flex:1; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:7px; background:var(--surface); border:1px dashed var(--edge); width:100%}
+#drop:hover,body.over #drop {border-color:var(--accent); background:color-mix(in srgb,var(--accent) 5%,var(--surface))}
+.jet {width:134px; height:124px; margin:0 0 15px; color:var(--sub); stroke-width:1.3}
+#hint {color:var(--sub)}
+#stock {align-self:center; margin:14px 0 18px; font-size:12px; color:var(--sub)}
+#stock:hover {color:var(--ink)}
+#stock span {border-bottom:1px solid var(--edge)}
+.compact #drop {flex:none; height:82px; flex-direction:row; gap:16px}
+.compact .heading {font-size:14px}
+.compact #hint {font-size:12px}
+.compact .jet {width:44px; height:44px; margin:0; stroke-width:2.8}
+.compact #stock {margin:7px 0}
+#rows {overflow:auto; margin:0 -5px; padding:0 5px 8px}
+article {border-top:1px solid var(--line); padding:18px 0; display:flex; gap:20px; align-items:center; animation:enter .15s ease-out}
+@keyframes enter {from {transform:translateY(6px); opacity:.1}}
+.thumb {width:128px; aspect-ratio:1.6; border-radius:6px; background:var(--surface); display:grid; place-items:center; flex:none; overflow:hidden}
+.thumb img {width:100%; height:100%; object-fit:cover}
+.thumb .jet {margin:0; width:60%; height:60px; stroke-width:2}
+.name {font-weight:600; overflow-wrap:anywhere; user-select:text}
+.planeName {color:var(--sub); font-weight:400; font-size:12px; margin-left:12px}
+.status {margin-top:9px; gap:6px}
+.status b {color:var(--ink); font-weight:400}
+.status span {margin-left:auto; flex:none}
+.track {background:var(--line); margin-top:8px; border-radius:6px; height:4px; overflow:hidden}
+.track div {background:var(--accent); height:100%; transition:width .45s ease}
+.tools {gap:6px}
+.tools button {font-size:12px}
+summary {width:fit-content; font-size:12px; margin-top:5px}
+pre {font:12px/1.5 "Segoe UI Variable","Microsoft YaHei UI",sans-serif; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; color:var(--sub)}
+dialog {border:1px solid var(--line); border-radius:6px; padding:24px; width:min(500px,94vw); background:var(--bg); max-height:90vh}
+dialog::backdrop {background:#0006}
+dialog .flex {justify-content:space-between; margin-bottom:16px}
+dialog .pair {padding:13px 0}
+#search {width:100%; margin-bottom:14px}
+#results {height:260px; overflow:auto; padding:4px}
+button.plane {display:flex; align-items:center; justify-content:space-between; width:100%; height:42px; text-align:left; padding:9px 10px; border:1px solid transparent; background:none}
+#auto {appearance:none; margin:0; border:1px solid var(--edge); width:36px; height:20px; border-radius:10px; padding:3px; cursor:pointer; background:var(--surface)}
+#auto:before {content:""; display:block; width:12px; height:12px; border-radius:50%; background:var(--sub)}
+#auto:checked {background:var(--ink); border-color:var(--ink)}
+#auto:checked:before {transform:translateX(16px); background:var(--bg)}
+.notice {font-size:12px; margin:0 0 10px; overflow-wrap:anywhere}
+@media(max-width:730px),(max-height:510px){
+  body {padding:0 20px}
+  header {height:52px}
+  #first {padding-bottom:18px}
+  .compact #drop {height:60px; gap:10px}
+  article {gap:12px; padding:12px 0}
+  .thumb {width:92px}
+  .tools {flex-direction:column; gap:2px}
+  .tools button {padding:4px 8px}
+  .compact #stock {margin:4px 0}
+  .jet {width:104px; height:96px; margin-bottom:6px}
+  #results {height:176px}
+  dialog {padding:16px}
+  dialog .pair {padding:10px 0}
+  .pair {padding:12px 0}
+}
+@media(max-width:540px){
+  .compact #hint {display:none}
+  .thumb {width:68px}
+  .planeName {display:block; margin-left:0}
+  .status {flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:reduce){* {animation:none!important; transition:none!important}}
+</style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="half">
+      <path d="M70 8 Q65 8 63 20 L61 41 10 77 Q7 79 7 83 L7 91 Q7 93 11 92 L61 73 64 100 48 113 48 119 65 114 66 119 70 119"/>
+      <path d="M61 41 L61 73 M64 100 L65 114 M61 48 L8 84 M16 90 L16 87 51 72 52 76 M28 82 L28 86 M61 55 L57 59 57 74 M64 105 L49 116"/>
+    </g>
+    <symbol id="air" viewBox="0 0 140 128">
+      <use href="#half"/><use href="#half" transform="translate(140,0) scale(-1,1)"/>
+      <path d="M65 14 Q70 12 75 14 M70 23 C62 25 65 49 70 53 75 49 78 25 70 23 Z M66 32 Q70 30 74 32 M62 64 H78 M63 88 H77 M70 80 V123 M66 115 H74"/>
+    </symbol>
+    <symbol id="check" viewBox="0 0 20 20"><path d="m3 10 5 5 9-10" stroke-width="2"/></symbol>
+    <symbol id="close" viewBox="0 0 20 20"><path d="m5 5 10 10 M5 15 15 5"/></symbol>
+    <symbol id="arrow" viewBox="0 0 20 20"><path d="M2 10 H18 M12 4 18 10 12 16"/></symbol>
+  </defs>
+</svg>
+<header>
+  <div class="flex"><strong>War Thunder</strong><svg width="20" height="20" style="color:var(--sub)"><use href="#arrow"/></svg><strong>DCS World</strong></div>
+  <button class="plain" id="gear"><svg width="19" height="19" viewBox="0 0 24 24"><path d="M9 6H3 M21 6H15 M15 18H3 M21 18H20 M3 12H5 M11 12H21"/><circle cx="12" cy="6" r="2.6"/><circle cx="8" cy="12" r="2.6"/><circle cx="17.5" cy="18" r="2.6"/></svg><span data-i="settings"></span></button>
+</header>
+<p class="notice" id="notice" role="alert" hidden></p>
+<main id="first" hidden>
+  <section>
+    <h1 data-i="where"></h1>
+    <div id="locations"></div>
+    <div class="right"><button class="primary" id="start" data-i="start"></button></div>
+  </section>
+</main>
+<main id="home" hidden>
+  <button id="drop"><svg class="jet"><use href="#air"/></svg><span class="heading" data-i="drop"></span><span id="hint" data-i="hint"></span></button>
+  <button id="stock" class="plain"><span data-i="stock"></span><svg width="15" height="15"><use href="#arrow"/></svg></button>
+  <section id="rows" hidden></section>
+</main>
+<footer class="small" data-i="rights"></footer>
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <div class="flex"><h2 id="settingsTitle" data-i="settings"></h2><button class="plain close"><svg width="20" height="20"><use href="#close"/></svg></button></div>
+  <p id="error" class="notice" role="alert" hidden></p>
+  <label class="pair"><span class="grow" data-i="lang"></span><select id="lang"><option value="zh">简体中文</option><option value="en">English</option></select></label>
+  <label class="pair switch"><span class="grow" data-i="auto"></span><input id="auto" type="checkbox" role="switch"></label>
+  <div id="folders"></div>
+</dialog>
+<dialog id="picker" aria-labelledby="pickerTitle">
+  <div class="flex"><h2 id="pickerTitle" data-i="stock"></h2><button class="plain close"><svg width="20" height="20"><use href="#close"/></svg></button></div>
+  <input id="search" type="search" autofocus>
+  <div id="results"></div>
+</dialog>
+<template id="pair">
+  <div class="pair"><svg class="tick" width="18" height="18"><use href="#check"/></svg>
+    <div class="grow"><strong></strong><p class="path"></p></div><button></button>
+  </div>
+</template>
+<template id="row">
+  <article>
+    <div class="thumb"><svg class="jet"><use href="#air"/></svg><img alt="" hidden></div>
+    <div class="grow">
+      <div class="name"><span></span><span class="planeName"></span></div>
+      <div class="status" role="status"><svg class="tick" width="16" height="16" hidden><use href="#check"/></svg><b></b><span></span></div>
+      <div class="track" role="progressbar"><div></div></div>
+      <details><summary></summary><pre></pre></details>
+    </div>
+    <div class="tools"><button></button><button class="plain"></button></div>
+  </article>
+</template>
+<script>
+const messages = {
+ settings:['设置','Settings'], where:['确认文件夹位置','Check the folders'], change:['更改','Change'],
+ missing:['找不到文件夹，请重新选择。','Folder missing. Choose it again.'],
+ choose:['选择文件夹','Choose folder'], notFound:['没找到游戏，请选择安装文件夹。','Choose the folder where the game is installed.'],
+ start:['开始','Start'], drop:['把战雷涂装拖到这里','Drop War Thunder skins here'],
+ hint:['文件夹或 ZIP，可以一次拖多个','Folders or ZIP files, one or more at a time'],
+ stock:['转换战雷自带涂装','Convert a stock War Thunder skin'], search:['搜索已安装的机型','Search installed aircraft'],
+ none:['没有找到匹配的机型','No matching aircraft'], lang:['语言','Language'],
+ auto:['转换后自动装进 DCS','Install in DCS after conversion'], close:['关闭','Close'],
+ queued:['等待转换','Queued'], checking:['正在检查','Checking'], align:['对齐模型','Aligning aircraft'],
+ paint:['上色','Painting'], repair:['自动检查和修复','Checking and fixing'], save:['保存','Saving'],
+ installed:['已装进 DCS','Installed in DCS'], saved:['已保存','Saved'],
+ waiting:['请关闭 DCS，退出后会自动安装。','Close DCS to finish installation.'],
+ download:['首次使用需要下载修复工具（206 MB），下载完就开始转换。','Downloading the repair tool (206 MB). Conversion will start automatically.'],
+ open:['打开文件夹','Open folder'], remove:['移除','Remove'], dismiss:['清除记录','Dismiss'], details:['详情','Details'],
+ models:['读取模型','Loading models'], project:['投影','Projecting paint'],
+ cpu:['没有可用的 DirectX 12 或 Vulkan 显卡，使用处理器转换会较慢。','No usable DirectX 12 or Vulkan card. Conversion will be slower on the CPU.'],
+ disk:['请在保存位置腾出至少 5 GB 空间。','Free at least 5 GB on the destination drive.'],
+ network:['修复工具下载失败，请检查网络后重试。','Check your connection and try downloading the repair tool again.'],
+ badSkin:['请拖入一个完整的战雷涂装文件夹或 ZIP。','Drop a complete War Thunder skin folder or ZIP file.'],
+ noPlane:['没有可用的机型，请检查 DCS 是否已安装对应飞机。','Check that the matching aircraft is installed in DCS.'],
+ conversion:['转换没成功，请检查涂装文件是否齐全再试。','Check that the skin has all its files and try again.'],
+ copyError:['请检查 DCS 涂装文件夹能否写入，再试一次。','Check that you can save files in the DCS liveries folder and retry.'],
+ changed:['文件夹已更改，请打开文件夹手动检查。','The folder has changed. Open it to check the files.'],
+ setupError:['请检查游戏位置和文件夹权限。','Check the game folders and their permissions.'],
+ wrongGame:['请选择包含战雷游戏文件的安装文件夹。','Choose the War Thunder installation folder.'],
+ work:['保存位置','Save location'], wrongWork:['请换一个能写入的文件夹，不要放在两个游戏或“保存的游戏”文件夹里。','Choose a folder you can write to, outside both games and Saved Games.'],
+ rights:['本工具只提供转换功能。转换涂装前，请先征得涂装作者本人的许可。','This is only a conversion tool. Get permission from the author of a livery before you convert it.'],
+ wrongDcs:['请选择 DCS World 的安装文件夹。','Choose the DCS World installation folder.']
+}
+const $ = id => document.getElementById(id)
+const clone = id => $(id).content.firstElementChild.cloneNode(true)
+let api, lang, last, planes={}, timer
+const t = key => messages[key]?.[lang === 'zh' ? 0 : 1] || ''
+function alertText(key) {
+  const place = $('settings').open ? $('error') : $('notice')
+  place.textContent = t(key)
+  place.hidden = !key
+}
+function locations(state, target) {
+  const list = $(target)
+  if (!list.children.length) {
+    for (const kind of ['game','dcs','work']) {
+      const item = clone('pair')
+            item.querySelector('button').onclick = () => perform(api.choose(kind))
+      list.append(item)
+    }
+  }
+  ['game','dcs','work'].forEach((kind,i)=>{
+    const path = state.paths[kind].replaceAll('/', '\\')
+    const item = list.children[i]
+    item.querySelector('strong').textContent = {game:'War Thunder',dcs:'DCS World',work:t('work')}[kind]
+    item.querySelector('.path').textContent = path || t('notFound')
+    item.querySelector('svg').style.visibility = path ? 'visible' : 'hidden'
+    const button = item.querySelector('button')
+    button.textContent = t(path ? 'change' : 'choose')
+    button.disabled = state.busy
+  })
+}
+function eta(n) {
+  if (!n) return ''
+  const m = Math.ceil(n/60)
+  if (lang==='zh') return n>=60 ? '约剩 '+m+' 分钟' : '约剩 '+n+' 秒'
+  return 'About '+(n>=60 ? m+' min' : n+' s')+' left'
+}
+function renderRow(r) {
+  let el = $('row'+r.id)
+  if (!el) {
+    el = clone('row')
+    el.id = 'row'+r.id
+    $('rows').append(el)
+    el.querySelectorAll('button').forEach((b,i)=>b.onclick=async()=>{
+      const error = await api.action(r.id,Boolean(i))
+      if (error) alertText(error)
+      else refresh()
+    })
+  }
+  const find = s=>el.querySelector(s)
+  const img = find('img')
+  if (r.image && img.src !== r.image) {
+    img.src = r.image
+    img.hidden = false
+    find('svg').setAttribute('hidden','')
+  }
+  find('.name span').textContent = r.name
+  find('.planeName').textContent = r.plane.replaceAll('_',' ')
+  const done = ['installed','saved'].includes(r.status), failed = r.status==='failed'
+  const progress = !done && !failed && !['checking','queued','waiting'].includes(r.status)
+  find('.status svg').toggleAttribute('hidden',!done)
+  find('.status b').textContent = t(r.error || r.status)
+  const percent = Math.round(100*r.progress)
+  find('.status span').textContent = progress ? [eta(r.seconds),percent+'%'].filter(Boolean).join(' · ') : ''
+  find('.track').hidden = !progress
+  find('.track').setAttribute('aria-label',r.name)
+  find('.track').setAttribute('aria-valuenow',percent)
+  find('.track div').style.width = percent+'%'
+  find('details').hidden = !failed
+  find('summary').textContent = t('details')
+  find('pre').textContent = r.details || ''
+  find('.tools').hidden = !done && !failed
+  find('.tools button').hidden = !done
+  find('.tools button').textContent = t('open')
+  find('button.plain').textContent = t(r.status==='installed'?'remove':'dismiss')
+}
+function render(state) {
+  last = state
+  lang = state.lang
+  document.documentElement.lang = lang
+  document.querySelectorAll('[data-i]').forEach(el=>el.textContent=t(el.dataset.i))
+  document.querySelectorAll('.close').forEach(b=>b.setAttribute('aria-label',t('close')))
+  $('search').placeholder = t('search')
+  $('search').setAttribute('aria-label',t('search'))
+  $('lang').value = lang
+  $('auto').checked = state.auto
+  $('first').hidden = state.ready
+  $('home').hidden = !state.ready
+  $('folders').hidden = !state.ready
+  $('start').disabled = !Object.values(state.paths).every(Boolean)
+  locations(state,state.ready?'folders':'locations')
+  alertText(state.notice)
+  $('home').classList.toggle('compact',!!state.rows.length)
+  $('rows').hidden = !state.rows.length
+  const ids = new Set(state.rows.map(r=>'row'+r.id))
+  for (const el of [...$('rows').children]) if (!ids.has(el.id)) el.remove()
+  state.rows.forEach(renderRow)
+}
+async function refresh(){
+  clearTimeout(timer)
+  const state = await api.state()
+  render(state)
+  if (state.busy) timer = setTimeout(refresh,400)
+}
+async function perform(promise) {
+  try {await promise; await refresh()} catch {alertText('setupError')}
+}
+$('gear').onclick = ()=>$('settings').showModal()
+document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close())
+$('start').onclick = ()=>perform(api.start())
+$('lang').onchange = $('auto').onchange = ()=>perform(api.options($('lang').value,$('auto').checked))
+$('drop').onclick = ()=>perform(api.choose('skin'))
+function search() {
+  const clean=s=>s.toLowerCase().replace(/[^a-z0-9]/g,'')
+  const q=clean($('search').value), list=$('results')
+  list.replaceChildren()
+  for (const [key,name] of Object.entries(planes).sort((a,b)=>a[1].localeCompare(b[1]))) {
+    if (!clean(name).includes(q) && !key.includes(q)) continue
+    const b = document.createElement('button')
+    b.className='plane'
+    b.textContent=name.replaceAll('_',' ')
+    b.onclick=()=>{$('picker').close();perform(api.stock(key))}
+    list.append(b)
+  }
+  if (!list.children.length) list.textContent=t('none')
+}
+$('search').oninput=search
+$('search').onkeydown=e=>{if (e.key==='Enter') $('results').querySelector('button')?.click()}
+$('stock').onclick=async()=>{
+  $('search').value=''
+  planes={}
+  $('results').textContent=t('checking')
+  $('picker').showModal()
+  try {planes=await api.aircraft();search()} catch {$('results').textContent=t('setupError')}
+}
+const {invoke} = window.__TAURI__.core
+api = {
+  state:()=>invoke('snapshot'),
+  options:(lang,auto)=>invoke('options',{lang,auto}),
+  start:()=>invoke('start'),
+  choose:kind=>invoke('choose',{kind}),
+  aircraft:()=>invoke('aircraft'),
+  enqueue:paths=>invoke('enqueue',{paths}),
+  stock:key=>invoke('stock',{key}),
+  action:(ident,remove)=>invoke('action',{ident,remove}).catch(key=>key)
+}
+function drag({payload}) {
+  const active = last?.ready && !document.querySelector('dialog[open]')
+  document.body.classList.toggle('over',active && ['enter','over'].includes(payload.type))
+  if (active && payload.type==='drop') perform(api.enqueue(payload.paths))
+}
+window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(drag)
+refresh()
+</script>
+</html>

@@ -1,0 +1,14 @@
+{
+  "productName": "WT2DCS",
+  "version": "0.2.0",
+  "identifier": "org.wt2dcs.app",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      { "title": "WT2DCS", "width": 960, "height": 640, "minWidth": 640, "minHeight": 480 }
+    ],
+    "security": { "capabilities": [{ "identifier":"window", "windows":["main"], "permissions":["core:event:default"] }] }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+}

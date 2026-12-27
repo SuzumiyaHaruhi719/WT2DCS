@@ -1,5 +1,5 @@
 use super::*;
-use crate::{painter, progress::Progress};
+use crate::{finish::Layer, painter, progress::Progress};
 use dcs_read::{Inventory, Targets};
 use repair::{Image, Material, Model};
 use soup::{Mesh, Rgb, Rgba};
@@ -84,7 +84,53 @@ pub fn improve(
     Ok(())
 }
 
-fn description(t: &Targets, sheets: &[Sheet], name: &str) -> String {
+/// The RoughMet line of every painted material. Pictures in `own` come with the
+/// livery, the others are DCS's. Without a line the game would look for one
+/// with the name of the new paint.
+pub fn rough_lines(t: &Targets, sheets: &[(&str, &[String])], own: &[String]) -> Vec<String> {
+    let mut lines = vec![];
+    for (name, materials) in sheets {
+        let made = own.iter().any(|n| n == name);
+        let stock = t
+            .textures
+            .iter()
+            .find(|x| x.out == *name)
+            .and_then(|x| x.rough_name.as_ref());
+        for m in *materials {
+            if made {
+                lines.push(format!(
+                    "\t{{\"{m}\", ROUGHNESS_METALLIC, \"wt_{name}_RoughMet\", false}};"
+                ))
+            } else if let Some(s) = stock
+                && !t.globals.iter().any(|g| g.0 == *m)
+            {
+                lines.push(format!("\t{{\"{m}\", ROUGHNESS_METALLIC, \"{s}\", true}};"))
+            }
+        }
+    }
+    lines
+}
+/// Write the RoughMet pictures and return the names of their textures.
+pub fn finish(tg: &Targets, layers: &[Layer], dir: &Path) -> Result<Vec<String>> {
+    let mut names = vec![];
+    for l in layers {
+        let Some(t) = tg.textures.iter().find(|t| t.out == l.name) else {
+            continue;
+        };
+        let stock = t.rough.as_ref().and_then(|s| s.read().ok());
+        let file = format!("wt_{}_RoughMet.dds", l.name);
+        if !convert::valid_name(&file) {
+            return Err("Invalid DCS texture name".into());
+        }
+        let mut out = io::BufWriter::new(fs::File::create(dir.join(file))?);
+        dds::write(&l.picture(stock)?, &mut out)?;
+        out.flush()?;
+        names.push(l.name.clone())
+    }
+    Ok(names)
+}
+
+fn description(t: &Targets, sheets: &[Sheet], rough: &[String], name: &str) -> String {
     let mut lines = vec![String::from("livery = {")];
     for s in sheets {
         let ch = if s.alpha.is_some() { 3 } else { 0 };
@@ -92,6 +138,17 @@ fn description(t: &Targets, sheets: &[Sheet], name: &str) -> String {
             lines.push(format!("\t{{\"{m}\", {ch}, \"wt_{}\", false}};", s.name))
         }
     }
+    let paints: Vec<_> = sheets
+        .iter()
+        .filter(|s| s.alpha.is_none())
+        .map(|s| (s.name.as_str(), s.materials.as_slice()))
+        .collect();
+    let own = |m: &String| {
+        paints
+            .iter()
+            .any(|(n, ms)| rough.iter().any(|r| r == n) && ms.contains(m))
+    };
+    lines.extend(rough_lines(t, &paints, rough));
     let mut off = t.doff.iter().collect::<BTreeSet<_>>();
     if !sheets.iter().any(|s| s.alpha.is_some()) {
         off.extend(&t.decal)
@@ -102,7 +159,7 @@ fn description(t: &Targets, sheets: &[Sheet], name: &str) -> String {
     for m in &t.blank {
         lines.push(format!("\t{{\"{m}\", 0, \"empty\", true}};"))
     }
-    for (m, ch, tx) in &t.globals {
+    for (m, ch, tx) in t.globals.iter().filter(|g| !own(&g.0)) {
         lines.push(format!("\t{{\"{m}\", {ch}, \"{tx}\", true}};"))
     }
     lines.push(format!("}}\r\nname = \"{name}\"\r\n"));
@@ -168,11 +225,10 @@ pub fn stage(
     units: &[String],
     tg: &Targets,
     inv: &Inventory,
-    sheets: Vec<Sheet>,
+    (sheets, layers): (Vec<Sheet>, Vec<Layer>),
     progress: &Progress,
 ) -> Result<PathBuf> {
     let first = units.first().ok_or("No DCS unit folder")?;
-    let lua = description(tg, &sheets, name);
     let scratch = env::var_os("WT2DCS_STAGE")
         .map(PathBuf::from)
         .filter(|p| p.parent() == Some(root));
@@ -181,6 +237,9 @@ pub fn stage(
         .tempdir_in(scratch.as_deref().unwrap_or(root))?;
     let dir = tmp.path().join(first);
     fs::create_dir(&dir)?;
+    let rough = finish(tg, &layers, &dir)?;
+    drop(layers);
+    let lua = description(tg, &sheets, &rough, name);
     let n = sheets.len();
     for (i, s) in sheets.into_iter().enumerate() {
         progress.update(i, n);
@@ -262,7 +321,7 @@ fn lua_order_and_line_endings() {
         alpha: None,
     };
     assert_eq!(
-        description(&t, &[s], "N"),
-        "livery = {\r\n\t{\"part\", 0, \"wt_base\", false};\r\n\t{\"a\", 3, \"empty\", true};\r\n\t{\"z\", 3, \"empty\", true};\r\n\t{\"b\", 0, \"empty\", true};\r\n\t{\"g\", NORMAL_MAP, \"m\", true};\r\n}\r\nname = \"N\"\r\n"
+        description(&t, &[s], &["base".into()], "N"),
+        "livery = {\r\n\t{\"part\", 0, \"wt_base\", false};\r\n\t{\"part\", ROUGHNESS_METALLIC, \"wt_base_RoughMet\", false};\r\n\t{\"a\", 3, \"empty\", true};\r\n\t{\"z\", 3, \"empty\", true};\r\n\t{\"b\", 0, \"empty\", true};\r\n\t{\"g\", NORMAL_MAP, \"m\", true};\r\n}\r\nname = \"N\"\r\n"
     )
 }

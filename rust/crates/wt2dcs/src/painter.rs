@@ -1,5 +1,9 @@
 use super::*;
-use crate::{output::Sheet, progress::Progress};
+use crate::{
+    finish::{Finish, Layer},
+    output::Sheet,
+    progress::Progress,
+};
 use dcs_read::{Inventory, Target, Targets};
 use gpu::Card;
 use paint::{Grid, Map, Picture, Plan, Scene, Skins, Texture};
@@ -153,6 +157,7 @@ struct Input<'a> {
     wt: &'a shape::Placed,
     cache: RefCell<Option<(String, project::Texture<'a>)>>,
     sheets: Vec<(Sheet, Vec<u8>)>,
+    finish: RefCell<Finish>,
     progress: &'a mut Progress,
     count: Cell<usize>,
     groups: usize,
@@ -242,6 +247,11 @@ impl Input<'_> {
                 )
             };
             let map = projector.bake(tex, group).map_err(project_error)?;
+            if t.name != "decal" {
+                self.finish
+                    .borrow_mut()
+                    .add(&t.name, tex.size, &map.rows, &p.wt.mesh)
+            }
             let n = map.rows.len();
             // Expanded paint rows of large groups share the commit budget with
             // device geometry. Release the latter before expanding the former.
@@ -349,8 +359,9 @@ impl Paint<'_> {
         scene: &Scene,
         mut plan: Plan,
         skins: &mut Skins,
+        finish: Finish,
         progress: &mut Progress,
-    ) -> Result<Vec<Sheet>> {
+    ) -> Result<(Vec<Sheet>, Vec<Layer>)> {
         let p = &self.proj;
         if !self.targets.decal.is_empty()
             && !project::Texture::new(p.d, p.surf, &self.targets.decal, [4096, 4096], true, true)?
@@ -376,6 +387,7 @@ impl Paint<'_> {
             wt: p.wt,
             proj: RefCell::new(Some(self.proj)),
             cache: RefCell::new(None),
+            finish: RefCell::new(finish),
             progress,
             sheets: Vec::new(),
             count: Cell::new(0),
@@ -384,6 +396,7 @@ impl Paint<'_> {
         };
         io.progress.next("project");
         let prepared = paint::prepare(scene, &plan, skins, &io, &lama)?;
+        io.finish.get_mut().close();
         io.progress.next("paint");
         let times = prepared.compose(scene, &plan, skins, &mut io, &lama)?;
         eprintln!("{times:?}");
@@ -396,7 +409,9 @@ impl Paint<'_> {
                 .chain(plan.details.iter().map(|d| &d.texture))
                 .position(|t| t.name == s.name)
         });
-        io.sheets
+        let layers = io.finish.into_inner().into_layers();
+        let sheets: Result<Vec<Sheet>> = io
+            .sheets
             .into_iter()
             .map(|(mut s, bytes)| {
                 let n = (s.rgb.width * s.rgb.height) as usize;
@@ -407,6 +422,7 @@ impl Paint<'_> {
                 s.rgb.px = bytemuck::allocation::cast_vec(pixels);
                 Ok(s)
             })
-            .collect()
+            .collect();
+        Ok((sheets?, layers))
     }
 }

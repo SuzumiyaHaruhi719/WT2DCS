@@ -1,6 +1,6 @@
 {
   "productName": "WT2DCS",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "identifier": "org.wt2dcs.app",
   "build": { "frontendDist": "ui" },
   "app": {

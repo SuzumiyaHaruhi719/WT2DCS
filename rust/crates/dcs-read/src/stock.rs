@@ -145,6 +145,10 @@ pub struct Target {
     pub area: f64,
     pub out: String,
     pub stock: Option<Source>,
+    /// DCS's own RoughMet picture for this texture.
+    pub rough: Option<Source>,
+    /// Its name if the game finds it without a livery folder.
+    pub rough_name: Option<String>,
     pub w: u32,
     pub h: u32,
 }
@@ -232,12 +236,24 @@ pub fn targets(
     let mut out = Targets::default();
     let mut painted: HashMap<String, Vec<(Source, String)>> = HashMap::new();
     let mut global = IndexMap::new();
+    let mut rough: HashMap<String, Vec<(Source, String, bool)>> = HashMap::new();
+    let is_rough = regex("(?i)rough");
     let line =
         regex(r#"\{\s*"([^"]+)"\s*,\s*([A-Za-z_0-9]+)\s*,\s*"([^"]*)"\s*,\s*(true|false)\s*\}"#);
     let folder = regex(r#"\b\w+\s*\.\.\s*""#);
     lua(stock_dirs(game, mod_dir.as_deref(), frame), |dir, src| {
         out.stock_liveries += 1;
         for c in line.captures_iter(&folder.replace_all(src, "\"")) {
+            if matches!(&c[2], "2" | "13" | "SPECULAR" | "ROUGHNESS_METALLIC")
+                && is_rough.is_match(&c[3])
+                && !c[3].contains([':', '/', '\\'])
+            {
+                rough.entry(c[1].into()).or_default().push((
+                    dir.clone(),
+                    c[3].into(),
+                    &c[4] == "true",
+                ))
+            }
             if matches!(&c[2], "0" | "DIFFUSE") {
                 let tx = &c[3];
                 // A cross-livery path still marks paint (Mirage F1). Never resolve it.
@@ -245,9 +261,14 @@ pub fn targets(
                 if !tx.contains([':', '/', '\\']) && tx != ".." && tx != "." {
                     sources.push((dir.clone(), tx.into()));
                 }
-            } else if &c[4] == "true" && matches!(&c[2], "2" | "ROUGHNESS_METALLIC") {
+            } else if &c[4] == "true" && matches!(&c[2], "2" | "13" | "ROUGHNESS_METALLIC") {
+                let ch = if &c[2] == "2" {
+                    "2"
+                } else {
+                    "ROUGHNESS_METALLIC"
+                };
                 global
-                    .entry((c[1].to_owned(), c[2].to_owned()))
+                    .entry((c[1].to_owned(), ch.to_owned()))
                     .or_insert_with(|| c[3].to_owned());
             }
         }
@@ -336,6 +357,26 @@ pub fn targets(
             }
             (4096, 4096)
         };
+        let find = |n: &str| {
+            let n = n.to_lowercase();
+            extra.index.get(&n).or_else(|| stock.index.get(&n)).cloned()
+        };
+        let own = t
+            .materials
+            .iter()
+            .filter_map(|m| a.mats.get(m)?.tex.get(&2));
+        let lines = || t.materials.iter().filter_map(|m| rough.get(m)).flatten();
+        // The general picture first. A stock livery can have a special one.
+        t.rough_name = std::iter::once(format!("{}_roughmet", t.tex))
+            .chain(own.filter(|n| is_rough.is_match(n)).cloned())
+            .chain(lines().filter(|l| l.2).map(|l| l.1.clone()))
+            .find(|n| find(n).is_some());
+        t.rough = t.rough_name.as_deref().and_then(find).or_else(|| {
+            lines()
+                .filter(|l| !l.2)
+                .flat_map(|(dir, n, _)| ["", ".dds", ".tga"].map(|e| dir.child(&format!("{n}{e}"))))
+                .find(|s| s.read().is_ok())
+        });
         let exp = ((t.area.max(0.01) / 0.5).sqrt() / 0.0015)
             .log2()
             .round_ties_even()
@@ -528,6 +569,8 @@ mod tests {
             area: 2.025,
             out: "body".into(),
             stock: None,
+            rough: None,
+            rough_name: None,
             w: 4096,
             h: 4096,
         };

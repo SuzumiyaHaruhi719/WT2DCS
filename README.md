@@ -2,7 +2,7 @@
 
 [中文说明](README.zh-CN.md)
 
-Converts War Thunder aircraft skins to DCS World liveries. Drop a skin folder or ZIP on the window. The program finds the matching aircraft, lays both 3D models over each other, carries the paint across, checks the result, fixes what it can and installs the livery.
+Converts War Thunder aircraft skins to DCS World liveries. Drop a skin folder or ZIP on the window. The program finds the matching aircraft, lays both 3D models over each other, carries the paint, gloss and metal across, checks the result, fixes what it can and installs the livery.
 
 > **I only provide this tool.** It comes with no skins. If you want to convert a skin, ask its author for permission first. The same goes for sharing the result.
 
@@ -104,6 +104,7 @@ Not possible, because War Thunder has no such aircraft: MB-339, C-101, Yak-52, C
 
 ## General limits
 
+- Gloss and metal come from War Thunder (RoughMet textures). Rivets and panel lines stay those of the DCS model, because they belong to its shape.
 - The two games use different 3D models. Where the shapes differ, paint can be slightly off.
 - DCS sometimes uses the same piece of texture in several places, for example on both wing tips. If the War Thunder skin has different colours there, only one side can be right.
 - The conversions were checked in rendered pictures and not yet in the game. Please look at yours in DCS and [report](../../issues) what is wrong.

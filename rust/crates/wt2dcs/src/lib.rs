@@ -2,6 +2,7 @@
 mod alignment;
 pub use alignment::fit_skin;
 mod convert;
+mod finish;
 mod output;
 mod painter;
 mod progress;

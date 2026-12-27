@@ -961,7 +961,7 @@ dependencies = [
 
 [[package]]
 name = "dcs-read"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "encoding_rs",
@@ -981,7 +981,7 @@ dependencies = [
 
 [[package]]
 name = "dds"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "ctt-bc7enc-rdo",
@@ -1354,7 +1354,7 @@ dependencies = [
 
 [[package]]
 name = "fill"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "matrixmultiply",
@@ -1377,7 +1377,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fit"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glam",
  "gpu",
@@ -1755,7 +1755,7 @@ dependencies = [
 
 [[package]]
 name = "gpu"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -3001,7 +3001,7 @@ dependencies = [
 
 [[package]]
 name = "paint"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "fill",
@@ -3364,7 +3364,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "project"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "dcs-read",
@@ -3587,7 +3587,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "repair"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -3974,7 +3974,7 @@ dependencies = [
 
 [[package]]
 name = "shape"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dcs-read",
  "flate2",
@@ -4056,7 +4056,7 @@ dependencies = [
 
 [[package]]
 name = "soup"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glam",
 ]
@@ -5878,7 +5878,7 @@ dependencies = [
 
 [[package]]
 name = "wt-read"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bcdec_rs",
  "bytemuck",
@@ -5903,7 +5903,7 @@ dependencies = [
 
 [[package]]
 name = "wt2dcs"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
@@ -5937,7 +5937,7 @@ dependencies = [
 
 [[package]]
 name = "wt2dcs-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rfd",
  "serde",

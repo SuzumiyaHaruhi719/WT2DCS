@@ -260,6 +260,7 @@ impl Job<'_> {
             corners: &w.f,
             buried: &buried,
         };
+        let finish = sources.finish(cfg, &w.mtl)?;
         let mut skins = sources.read(&atlas, &self.fix)?;
         let dcs = Cast::new(card, &d.p, &d.hidden)?;
         let surf = shape::surfaces(&d, &precise, &dcs)?;
@@ -269,13 +270,18 @@ impl Job<'_> {
         let plan = painter::plan(self.frame, &self.opts, &tg, &a.mats, &wt.mesh, &skins)?;
         let n = plan.textures.len();
         let proj = project::Projector::new(card, &d, &surf, &wt, dcs)?;
-        let mut sheets = painter::Paint {
+        if let Some(dir) = env::var_os("WT2DCS_FINISH") {
+            let dir = PathBuf::from(dir);
+            self.only_finish(&tg, &proj, finish, &dir)?;
+            return Ok(dir);
+        }
+        let (mut sheets, layers) = painter::Paint {
             card,
             targets: &tg,
             proj,
             model: &self.model,
         }
-        .run(&scene, plan, &mut skins, progress)?;
+        .run(&scene, plan, &mut skins, finish, progress)?;
         drop(scene);
         drop((
             surf, wt.open, wt.poses, wt.sheets, wt.relief, wt.skin, wt.store, wt.n,
@@ -292,10 +298,57 @@ impl Job<'_> {
         progress.next("save");
         let units: Vec<String> = serde_json::from_value(self.frame["unit"].clone())?;
         let dir = output::stage(
-            &cfg.work, &self.name, &units, &tg, &a.mats, sheets, progress,
+            &cfg.work,
+            &self.name,
+            &units,
+            &tg,
+            &a.mats,
+            (sheets, layers),
+            progress,
         )?;
         progress.next("done");
         Ok(dir)
+    }
+    /// Development aid: the RoughMet pictures and lines for a livery that was
+    /// painted before.
+    fn only_finish(
+        &self,
+        tg: &dcs_read::Targets,
+        proj: &project::Projector,
+        mut finish: finish::Finish,
+        dir: &Path,
+    ) -> Result<()> {
+        fs::create_dir_all(dir)?;
+        for t in tg.textures.iter().filter(|t| t.skin) {
+            let size = [t.w, t.h];
+            let tex = project::Texture::new(proj.d, proj.surf, &t.materials, size, false, true)?;
+            for g in 0..4 {
+                if tex.ids.iter().any(|&i| proj.surf.group[i] == g) {
+                    let map = proj.bake(&tex, Some(g))?;
+                    finish.add(&t.out, size, &map.rows, &proj.wt.mesh)
+                }
+            }
+        }
+        let own = output::finish(tg, &finish.into_layers(), dir)?;
+        let all: Vec<_> = tg
+            .textures
+            .iter()
+            .map(|t| (t.out.as_str(), t.materials.as_slice()))
+            .collect();
+        let lines = output::rough_lines(tg, &all, &own);
+        fs::write(dir.join("rough.lua"), lines.join("\r\n"))?;
+        let info: BTreeMap<_, _> = tg
+            .textures
+            .iter()
+            .map(|t| {
+                (
+                    &t.out,
+                    json!([t.skin, t.area, t.rough, t.rough_name, t.w, t.h]),
+                )
+            })
+            .collect();
+        fs::write(dir.join("rough.json"), serde_json::to_vec(&info)?)?;
+        Ok(())
     }
     fn below(
         &self,
@@ -424,14 +477,40 @@ impl Job<'_> {
             )
             .into());
         }
-        Ok(Sources { paths, stock })
+        Ok(Sources {
+            paths,
+            stock,
+            rules,
+        })
     }
 }
 struct Sources {
     paths: Vec<Option<PathBuf>>,
     stock: Option<wt_read::Textures>,
+    rules: Vec<(Regex, PathBuf)>,
 }
 impl Sources {
+    /// Most skins name `_n` textures without bringing them. War Thunder then
+    /// shows its own, and so does this.
+    fn finish(&self, cfg: &Config, mtl: &str) -> Result<finish::Finish> {
+        let open;
+        let game = match &self.stock {
+            Some(t) => t,
+            None => {
+                open = wt_read::Textures::open(&cfg.game, Some(&cfg.work))?;
+                &open
+            }
+        };
+        let painted: Vec<_> = self.paths.iter().map(Option::is_some).collect();
+        Ok(finish::Finish::new(mtl, &painted, |name| {
+            let low = name.to_lowercase();
+            self.rules
+                .iter()
+                .find(|(p, f)| p.is_match(&low) && f.is_file())
+                .and_then(|(_, f)| wt_read::read_image(f).ok())
+                .or_else(|| game.read(name).ok())
+        }))
+    }
     fn read(self, atlas: &paint::Atlas, fix: &[wt_read::Fix]) -> Result<paint::Skins> {
         self.paths
             .into_iter()

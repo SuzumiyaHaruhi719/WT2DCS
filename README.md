@@ -31,7 +31,7 @@ A small aircraft such as the F-86F takes about a minute, a large one such as the
 
 ## Aircraft and known flaws
 
-The DCS aircraft must be installed. `wt2dcs list` shows what the program finds on your PC. The F-15EX and Su-35S need their DCS mods (F-15EX V3, Su-35 EFM).
+The DCS aircraft must be installed. `wt2dcs list` shows what the program finds on your PC. The F-15EX and Su-35S need their DCS mods (F-15EX V3, Su-35 EFM) in `Saved Games\DCS\Mods\aircraft` or in the DCS folder.
 
 The flaws come from comparing 111 finished liveries with War Thunder in rendered pictures. Most aircraft were checked with one livery. More were checked for the F-15C and F-15EX (11 each), Su-27 (10), J-11A (9), F-16C and Su-33 (4 each) and F/A-18C (2). "–" means no wrong spot of 20 cm² or more was found. Smaller ones are possible, and another skin can show flaws that these did not.
 

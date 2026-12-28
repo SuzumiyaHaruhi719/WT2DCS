@@ -817,14 +817,22 @@ mod holes;
 use choose::Layer;
 use std::io::{Read, Write};
 impl Layer {
+    fn allocate_masks(&mut self, decal: bool) {
+        self.mask = vec![0; self.g.len()];
+        if !decal {
+            self.cover = vec![0; self.g.len()];
+            self.flags = vec![0; self.g.len()];
+        }
+    }
     fn store(mut self) -> Result<Vec<u8>> {
         let mut file = zstd::Encoder::new(Vec::new(), 1)?;
         file.write_all(&self.mask)?;
         file.write_all(&self.cover)?;
         file.write_all(&self.flags)?;
-        for col in &self.cols {
+        drop((self.mask, self.cover, self.flags));
+        for col in self.cols {
             file.write_all(&[(!col.is_empty()) as u8])?;
-            file.write_all(bytemuck::cast_slice(col))?
+            file.write_all(bytemuck::cast_slice(&col))?
         }
         if let Some(l) = self.labels.take() {
             file.write_all(bytemuck::cast_slice(&l.ids))?
@@ -896,9 +904,6 @@ impl group::Context<'_> {
             let g = m.g;
             if layer.g.is_empty() {
                 layer.g = g;
-                layer.mask = vec![0; g.len()];
-                layer.cover = vec![0; g.len()];
-                layer.flags = vec![0; g.len()];
                 if !decal {
                     stock = io.stock(t, g)?
                 }
@@ -910,14 +915,27 @@ impl group::Context<'_> {
             {
                 return Err(Error::Input(t.name.clone()));
             }
-            if m.len() == 0 {
-                continue;
+            // The largest group runs first. Release its projection scratch
+            // before allocating output masks and the full colour image.
+            let pixels = if m.len() == 0 {
+                None
+            } else {
+                Some(self.group(&m, p, stock.as_ref(), decal, f)?)
+            };
+            drop((m.row, m.pos, m.n, m.inside));
+            if layer.mask.is_empty() {
+                layer.allocate_masks(decal);
             }
-            let (col, known) = self.group(&m, p, stock.as_ref(), decal, f)?;
+            let Some((col, known)) = pixels else { continue };
             io.group(t, k, &m.px, &col, &known)?;
             let mut img = vec![[0; 3]; g.len()];
             for (i, &x) in m.px.iter().enumerate() {
                 let j = x as usize;
+                if decal {
+                    layer.mask[j] |= known[i] << k;
+                    img[j] = col[i];
+                    continue;
+                }
                 layer.cover[j] |= 1 << k;
                 if stock.is_some() && io.enclosed(m.tri[i] as usize) {
                     layer.flags[j] |= atlas::CLOSED;
@@ -1008,9 +1026,11 @@ impl group::Context<'_> {
             flags: &flags,
         };
         self.finish(&mut surface, io, &labels, &counts)?;
+        drop((cover, known, flags, counts));
         if let Some(st) = stock {
             atlas::blend(layer.g, &mut out.px, Some(&st.px), &support, Some(&labels));
         }
+        drop((labels, support));
         times.parts += start.elapsed();
         io.save(&texture, Picture::Diffuse(out))
     }
@@ -1132,3 +1152,26 @@ impl Prepared {
     }
 }
 mod parts;
+
+#[test]
+fn decal_ranking_and_output_need_no_diffuse_masks() {
+    let g = Grid { w: 2, h: 2 };
+    let mut l = Layer {
+        g,
+        ..Default::default()
+    };
+    l.allocate_masks(true);
+    assert!(l.flags.is_empty() && l.cover.is_empty());
+    l.mask.fill(2);
+    l.cols[1] = vec![[20, 40, 60]; 4];
+    l.components(true);
+    assert_eq!(l.decal(&[1]).px, vec![[20, 40, 60, 255]; 4]);
+    let mut d = Layer {
+        g,
+        ..Default::default()
+    };
+    d.allocate_masks(false);
+    assert_eq!(d.mask, [0; 4]);
+    assert_eq!(d.flags, [0; 4]);
+    assert_eq!(d.cover, [0; 4]);
+}

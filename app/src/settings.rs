@@ -78,10 +78,8 @@ impl Config {
             .unwrap_or(data);
         let saved = if fake() {
             dir.join("demo")
-        } else if let Some(test) = env::var_os("WT2DCS_SAVED_GAMES") {
-            PathBuf::from(test)
         } else {
-            windows::saved_games()?
+            wt2dcs::saved_games()?
         };
         fs::create_dir_all(&work)?;
         if !prefs.exists() || migrate {

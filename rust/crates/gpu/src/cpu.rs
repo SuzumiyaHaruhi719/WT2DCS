@@ -19,34 +19,51 @@ const EMPTY: Candidate = Candidate {
     t: f64::INFINITY,
 };
 
-fn intersect(o: DVec3, d: DVec3, p: [DVec3; 3]) -> Option<([f64; 2], f64)> {
-    let z = d.abs().max_position();
-    if d[z] == 0. {
-        return None;
-    }
-    let x = (z + 1) % 3;
-    let y = (x + 1) % 3;
-    let [a, b, c] = p.map(|v| {
-        let v = v - o;
-        DVec3::new(
-            v[x] - v[z] * (d[x] / d[z]),
-            v[y] - v[z] * (d[y] / d[z]),
-            v[z] / d[z],
-        )
-    });
-    let edge = |a: DVec3, b: DVec3| a.x * b.y - a.y * b.x;
-    let (u, v, w) = (edge(b, c), edge(c, a), edge(a, b));
-    if (u.min(v).min(w) < 0. && u.max(v).max(w) > 0.) || u + v + w == 0. {
-        return None;
-    }
-    let sum = u + v + w;
-    Some(([u / sum, v / sum], (u * a.z + v * b.z + w * c.z) / sum))
+// Every triangle tested by a ray uses the same dominant axis and shear.
+#[derive(Clone, Copy)]
+struct Shear {
+    axis: [usize; 3],
+    slope: [f64; 2],
+    depth: f64,
 }
-
+impl Shear {
+    fn new(d: DVec3) -> Self {
+        let z = d.abs().max_position();
+        let x = (z + 1) % 3;
+        let y = (x + 1) % 3;
+        Self {
+            axis: [x, y, z],
+            slope: [d[x] / d[z], d[y] / d[z]],
+            depth: d[z],
+        }
+    }
+    fn intersect(&self, o: DVec3, p: [DVec3; 3]) -> Option<([f64; 2], f64)> {
+        if self.depth == 0. {
+            return None;
+        }
+        let [x, y, z] = self.axis;
+        let [a, b, c] = p.map(|v| {
+            let v = v - o;
+            DVec3::new(
+                v[x] - v[z] * self.slope[0],
+                v[y] - v[z] * self.slope[1],
+                v[z],
+            )
+        });
+        let edge = |a: DVec3, b: DVec3| a.x * b.y - a.y * b.x;
+        let (u, v, w) = (edge(b, c), edge(c, a), edge(a, b));
+        let sum = u + v + w;
+        if (u.min(v).min(w) < 0. && u.max(v).max(w) > 0.) || sum == 0. {
+            return None;
+        }
+        let t = u * (a.z / self.depth) + v * (b.z / self.depth) + w * (c.z / self.depth);
+        Some(([u / sum, v / sum], t / sum))
+    }
+}
 fn closest(o: DVec3, p: [DVec3; 3]) -> ([f64; 2], f64) {
     let [a, b, c] = p;
     let n = (b - a).cross(c - a);
-    if let Some((w, t)) = intersect(o, n, p) {
+    if let Some((w, t)) = Shear::new(n).intersect(o, p) {
         return (w, t.abs() * n.length());
     }
     let mut best = ([0.; 2], f64::INFINITY);
@@ -69,6 +86,8 @@ fn closest(o: DVec3, p: [DVec3; 3]) -> ([f64; 2], f64) {
 struct Search {
     o: DVec3,
     d: DVec3,
+    inv: Vec3,
+    shear: Shear,
     near: f64,
     far: f64,
     filter: Filter,
@@ -78,8 +97,8 @@ struct Search {
 }
 
 impl Search {
-    fn face(&mut self, tri: &Triangle) -> bool {
-        if tri.collapsed != 0 && !matches!(self.query, Query::Nearest) {
+    fn face<const NEAREST: bool>(&mut self, tri: &Triangle) -> bool {
+        if tri.collapsed != 0 && !NEAREST {
             return false;
         }
         let dot = tri.normal.as_dvec3().dot(self.d);
@@ -93,15 +112,14 @@ impl Search {
             return false;
         }
         let p = [tri.a, tri.b, tri.c].map(|v| v.as_dvec3());
-        let (w, t) = if matches!(self.query, Query::Nearest) {
+        let (w, t) = if NEAREST {
             closest(self.o, p)
-        } else if let Some(v) = intersect(self.o, self.d, p) {
+        } else if let Some(v) = self.shear.intersect(self.o, p) {
             v
         } else {
             return false;
         };
-        let t = if !matches!(self.query, Query::Nearest)
-            && (p[0].cmpeq(self.o) & p[1].cmpeq(self.o) & p[2].cmpeq(self.o)).any()
+        let t = if !NEAREST && (p[0].cmpeq(self.o) & p[1].cmpeq(self.o) & p[2].cmpeq(self.o)).any()
         {
             0.
         } else {
@@ -131,46 +149,60 @@ impl Search {
         matches!(self.query, Query::Any)
     }
 
-    fn box_hit(&self, lo: Vec3, hi: Vec3) -> bool {
-        let (lo, hi) = (lo.as_dvec3(), hi.as_dvec3());
-        if matches!(self.query, Query::Nearest) {
-            return self.o.distance_squared(self.o.clamp(lo, hi)) <= self.far * self.far;
+    // Keep the choice of the distance predicate outside the recursive walk.
+    fn walk<T: Copy + Into<Triangle>, const NEAREST: bool>(&mut self, bvh: &Bvh<T>, flat: bool) {
+        if flat {
+            bvh.triangles
+                .iter()
+                .any(|&t| self.face::<NEAREST>(&t.into()));
+        } else {
+            self.visit::<T, NEAREST>(bvh, 0);
         }
-        let (mut a, mut b) = (self.near, self.far);
-        for i in 0..3 {
-            if self.d[i] == 0. {
-                if self.o[i] < lo[i] || self.o[i] > hi[i] {
-                    return false;
-                }
-            } else {
-                let x = (lo[i] - self.o[i]) / self.d[i];
-                let y = (hi[i] - self.o[i]) / self.d[i];
-                a = a.max(x.min(y));
-                b = b.min(x.max(y));
-                if a > b {
-                    return false;
-                }
-            }
-        }
-        true
     }
-    fn visit(&mut self, bvh: &Bvh, id: usize) -> bool {
+    fn visit<T: Copy + Into<Triangle>, const NEAREST: bool>(
+        &mut self,
+        bvh: &Bvh<T>,
+        id: usize,
+    ) -> bool {
         let node = &bvh.nodes[id];
-        for (i, &link) in node.links.iter().enumerate() {
+        let nearest = NEAREST;
+        let mut mask = if nearest {
+            15
+        } else {
+            node.ray_mask(
+                self.o.as_vec3(),
+                self.inv,
+                self.near as f32,
+                self.far as f32,
+            )
+        };
+        while mask != 0 {
+            let i = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let link = node.links[i];
             if link == 0 {
                 continue;
             }
-            let (lo, hi) = node.bounds(i);
-            if !self.box_hit(lo, hi) {
-                continue;
+            if nearest {
+                let (lo, hi) = node.bounds(i);
+                if self
+                    .o
+                    .distance_squared(self.o.clamp(lo.as_dvec3(), hi.as_dvec3()))
+                    > self.far * self.far
+                {
+                    continue;
+                }
             }
             let n = (link >> 28) as usize;
             let start = (link & INDEX) as usize;
             if n == 0 {
-                if self.visit(bvh, id + start) {
+                if self.visit::<T, NEAREST>(bvh, id + start) {
                     return true;
                 }
-            } else if bvh.triangles[start..start + n].iter().any(|t| self.face(t)) {
+            } else if bvh.triangles[start..start + n]
+                .iter()
+                .any(|&t| self.face::<NEAREST>(&t.into()))
+            {
                 return true;
             }
         }
@@ -178,13 +210,28 @@ impl Search {
     }
 }
 
-fn run(bvh: &Bvh, rays: &[Ray], query: Query, filter: Filter, flat: bool) -> Result<Vec<Hit>> {
+fn run<T: Copy + Into<Triangle> + Sync>(
+    bvh: &Bvh<T>,
+    rays: &[Ray],
+    query: Query,
+    filter: Filter,
+    flat: bool,
+) -> Result<Vec<Hit>> {
     let k = query.count()?;
     let mut result = vec![Hit::MISS; rays.len() * k];
     result.par_chunks_mut(k).zip(rays).for_each(|(dst, ray)| {
         let mut search = Search {
             o: ray.origin.as_dvec3(),
             d: ray.direction.as_dvec3(),
+            shear: Shear::new(ray.direction.as_dvec3()),
+            // A nonzero subnormal can overflow its reciprocal. Leave that axis unpruned.
+            inv: ray.direction.map(|v| {
+                if v != 0. && !v.recip().is_finite() {
+                    f32::NAN
+                } else {
+                    v.recip()
+                }
+            }),
             near: if matches!(query, Query::Nearest) {
                 0.
             } else {
@@ -196,10 +243,10 @@ fn run(bvh: &Bvh, rays: &[Ray], query: Query, filter: Filter, flat: bool) -> Res
             k,
             hits: [EMPTY; 8],
         };
-        if flat {
-            bvh.triangles.iter().any(|t| search.face(t));
+        if matches!(query, Query::Nearest) {
+            search.walk::<T, true>(bvh, flat)
         } else {
-            search.visit(bvh, 0);
+            search.walk::<T, false>(bvh, flat)
         }
         for (out, h) in dst.iter_mut().zip(search.hits) {
             *out = Hit {
@@ -217,4 +264,66 @@ pub fn exact(bvh: &Bvh, rays: &[Ray], query: Query, filter: Filter) -> Result<Ve
 }
 pub fn cast(bvh: &Bvh, rays: &[Ray], query: Query, filter: Filter) -> Result<Vec<Hit>> {
     run(bvh, rays, query, filter, false)
+}
+
+// Projection accepts both windings, so its CPU tree needs neither the
+// normal nor the shader padding. Store the collapse flag above the permutation.
+#[derive(Clone, Copy)]
+struct Compact {
+    p: [Vec3; 3],
+    face: u32,
+    group: u32,
+    bits: u32,
+}
+impl From<Compact> for Triangle {
+    fn from(t: Compact) -> Self {
+        let [a, b, c] = t.p;
+        Triangle {
+            a,
+            b,
+            c,
+            face: t.face,
+            group: t.group,
+            collapsed: t.bits >> 6,
+            order: t.bits & 63,
+            normal: Vec3::ZERO,
+        }
+    }
+}
+pub struct TwoSided(Bvh<Compact>);
+impl TwoSided {
+    pub fn new(p: &[[Vec3; 3]], groups: Option<&[u32]>) -> Result<Self> {
+        Bvh::build(p, None, groups, |t| Compact {
+            p: [t.a, t.b, t.c],
+            face: t.face,
+            group: t.group,
+            bits: t.order | t.collapsed << 6,
+        })
+        .map(Self)
+    }
+    pub fn cast(&self, rays: &[Ray], query: Query, exclude: u32) -> Result<Vec<Hit>> {
+        run(
+            &self.0,
+            rays,
+            query,
+            Filter {
+                exclude,
+                ..Default::default()
+            },
+            false,
+        )
+    }
+}
+
+#[test]
+fn ray_shear_keeps_depth_and_vertex_order_on_all_axes() {
+    let corners = [DVec3::X, DVec3::Y, DVec3::Z];
+    let p = DVec3::new(0.25, 0.5, 0.25);
+    for d in [DVec3::X, -DVec3::Y, DVec3::new(0.25, 0.5, -2.)] {
+        assert_eq!(
+            Shear::new(d).intersect(p - d * 2., corners),
+            Some(([0.25, 0.5], 2.))
+        );
+    }
+    assert_eq!(Shear::new(DVec3::ZERO).intersect(p, corners), None);
 }

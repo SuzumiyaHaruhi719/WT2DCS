@@ -127,6 +127,56 @@ fn absolute(p: &Path) -> io::Result<PathBuf> {
     path.extend(suffix.into_iter().rev());
     Ok(path)
 }
+/// DCS, DCS.openbeta and other profiles each have their own mods.
+fn profile_mods(saved: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<_> = saved
+        .read_dir()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            name == "dcs" || name.starts_with("dcs.")
+        })
+        .map(|e| e.path().join("Mods/aircraft"))
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    dirs
+}
+/// Saved Games of this account, also when Windows keeps it on another drive.
+#[cfg(windows)]
+pub fn saved_games() -> io::Result<PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr};
+    use windows_sys::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_SavedGames, SHGetKnownFolderPath},
+    };
+    if let Some(dir) = env::var_os("WT2DCS_SAVED_GAMES") {
+        return Ok(dir.into());
+    }
+    // SAFETY: the call returns a null-terminated string, which is copied and freed.
+    unsafe {
+        let mut raw = ptr::null_mut();
+        let hr = SHGetKnownFolderPath(&FOLDERID_SavedGames, 0, ptr::null_mut(), &mut raw);
+        if hr < 0 {
+            return Err(io::Error::from_raw_os_error(hr));
+        }
+        let mut n = 0;
+        while *raw.add(n) != 0 {
+            n += 1;
+        }
+        let path = OsString::from_wide(std::slice::from_raw_parts(raw, n));
+        CoTaskMemFree(raw.cast());
+        Ok(path.into())
+    }
+}
+#[cfg(not(windows))]
+pub fn saved_games() -> io::Result<PathBuf> {
+    env::var_os("WT2DCS_SAVED_GAMES")
+        .map(PathBuf::from)
+        .ok_or_else(|| io::ErrorKind::NotFound.into())
+}
 fn cpus() -> usize {
     std::thread::available_parallelism().map_or(1, usize::from)
 }
@@ -177,8 +227,14 @@ impl Config {
         }
         Ok(())
     }
-    fn mods(&self) -> Option<&Path> {
-        (!self.mods.as_os_str().is_empty()).then_some(&self.mods)
+    /// The folder from the settings, then the mods of every DCS profile.
+    fn mods(&self) -> Vec<PathBuf> {
+        let chosen = (!self.mods.as_os_str().is_empty()).then(|| self.mods.clone());
+        let saved = saved_games().ok();
+        chosen
+            .into_iter()
+            .chain(saved.iter().flat_map(|dir| profile_mods(dir)))
+            .collect()
     }
 }
 fn open(path: &Path) -> Result<Skin> {
@@ -219,6 +275,7 @@ fn catalog(c: &Config, skin: Option<&Skin>, print: bool) -> Result<Value> {
         })
         .map(|e| e.file_name().to_string_lossy().to_ascii_lowercase())
         .collect();
+    let mods = c.mods();
     for (k, f) in &airframes().frames {
         // DCS reads the liveries of this variant from the folder of the other one
         if f["same"].is_string() {
@@ -226,7 +283,7 @@ fn catalog(c: &Config, skin: Option<&Skin>, print: bool) -> Result<Value> {
         }
         let found = names(f).filter(|n| units.contains(*n)).collect::<Vec<_>>();
         let installed = if f["mod"].is_string() {
-            dcs_read::find(&c.dcs, c.mods(), k).is_ok()
+            dcs_read::find(&c.dcs, &mods, k).is_ok()
         } else {
             f["edm"]
                 .as_str()
@@ -412,4 +469,21 @@ fn arguments() {
         ])
         .is_ok()
     )
+}
+
+#[test]
+fn mods_of_every_dcs_profile_are_searched() {
+    let root = tempfile::tempdir().unwrap();
+    for dir in ["DCS", "DCS.openbeta", "DCS_F14", "Other"] {
+        fs::create_dir_all(root.path().join(dir).join("Mods/aircraft")).unwrap();
+    }
+    fs::create_dir_all(root.path().join("DCS.server")).unwrap();
+    let names: Vec<_> = profile_mods(root.path())
+        .iter()
+        .map(|p| p.strip_prefix(root.path()).unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        names,
+        ["DCS/Mods/aircraft", "DCS.openbeta/Mods/aircraft"].map(PathBuf::from)
+    );
 }

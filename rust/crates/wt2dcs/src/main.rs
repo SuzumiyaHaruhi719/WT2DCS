@@ -108,13 +108,16 @@ fn main() -> Result<()> {
             std::fs::write(out("mtl"), m.mtl)?;
         }
         "aircraft" | "targets" => {
-            let mods = env::var_os("DCS_MODS").map(PathBuf::from);
-            let path = dcs_read::find(&game("DCS_GAME")?, mods.as_deref(), &name)?;
+            let mods: Vec<_> = env::var_os("DCS_MODS")
+                .map(PathBuf::from)
+                .into_iter()
+                .collect();
+            let path = dcs_read::find(&game("DCS_GAME")?, &mods, &name)?;
             let a = dcs_read::aircraft(&path)?;
             if cmd == "targets" {
                 let game = game("DCS_GAME")?;
                 let stock = dcs_read::Stock::scan(&game);
-                let mut targets = dcs_read::targets(&game, mods.as_deref(), &name, &stock, &a)?;
+                let mut targets = dcs_read::targets(&game, &mods, &name, &stock, &a)?;
                 targets.textures = dcs_read::split(targets.textures, &a.mesh);
                 serde_json::to_writer(
                     File::create(dst.join(format!("{name}_targets.json")))?,

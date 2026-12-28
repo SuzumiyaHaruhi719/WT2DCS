@@ -5,17 +5,17 @@ use soup::Mesh;
 use std::collections::HashMap;
 
 pub enum Cast<'a> {
-    Cpu(Bvh),
+    Cpu(gpu::cpu::TwoSided),
     Gpu(Scene<'a>),
 }
 impl<'a> Cast<'a> {
     pub fn new(card: Option<&'a Card>, p: &[[Vec3; 3]], exclude: &[bool]) -> Result<Self> {
         let groups: Vec<_> = exclude.iter().copied().map(u32::from).collect();
-        let b = Bvh::new(p, None, (!groups.is_empty()).then_some(&groups))?;
+        let groups = (!groups.is_empty()).then_some(groups.as_slice());
         Ok(if let Some(c) = card {
-            Self::Gpu(Scene::new(c, &b)?)
+            Self::Gpu(Scene::new(c, &Bvh::new(p, None, groups)?)?)
         } else {
-            Self::Cpu(b)
+            Self::Cpu(gpu::cpu::TwoSided::new(p, groups)?)
         })
     }
     pub fn cast(&self, r: &[Ray], query: Query, exclude: bool) -> Result<Vec<Hit>> {
@@ -24,7 +24,7 @@ impl<'a> Cast<'a> {
             ..Default::default()
         };
         match self {
-            Self::Cpu(b) => gpu::cpu::cast(b, r, query, f),
+            Self::Cpu(b) => b.cast(r, query, f.exclude),
             Self::Gpu(s) => s.cast(r, query, f),
         }
     }

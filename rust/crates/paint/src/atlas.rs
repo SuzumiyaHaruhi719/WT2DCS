@@ -24,7 +24,7 @@ pub(crate) fn support(
 ) -> Vec<u8> {
     // A panel behind a closed lid can hit the lid on the WT mesh.
     // All four visibility probes must be occluded to protect it.
-    let missing =
+    let mut missing =
         g.map(|i| cover[i] & (known[i] ^ 1) & ((flags[i] & (CLOSED | VISIBLE) != CLOSED) as u8));
     if !missing.contains(&1) {
         return known.to_vec();
@@ -61,7 +61,14 @@ pub(crate) fn support(
             (painted != 0 && (backed || (e.paint >= e.outside && b.area <= painted))) as u8
         })
         .collect();
-    g.map(|i| known[i] | (missing[i] & bridge[gaps.at(i)]))
+    for (i, v) in missing.iter_mut().enumerate() {
+        *v = if *v == 0 {
+            known[i]
+        } else {
+            bridge[gaps.at(i)]
+        };
+    }
+    missing
 }
 
 /// The inactive RoughMet pixels already contain the stock texture.

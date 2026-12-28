@@ -271,9 +271,12 @@ fn reference_wt(path: &Path) -> Result<wt_read::Model> {
 }
 pub fn run(cmd: &str, name: &str, dst: &Path) -> Result<()> {
     let (unit, key) = name.split_once("__").ok_or("specify unit__aircraft")?;
-    let mods = env::var_os("DCS_MODS").map(PathBuf::from);
+    let mods: Vec<_> = env::var_os("DCS_MODS")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
     let game_d = game("DCS_GAME")?;
-    let path = dcs_read::find(&game_d, mods.as_deref(), key)?;
+    let path = dcs_read::find(&game_d, &mods, key)?;
     let (mut a, mut precise) = dcs_read::aircraft_precise(&path)?;
     let reference = env::var_os("WT2DCS_REF_MODELS").is_some();
     if reference {
@@ -281,7 +284,7 @@ pub fn run(cmd: &str, name: &str, dst: &Path) -> Result<()> {
             reference_dcs(&game("WT2DCS_REF")?.join("dcs").join(format!("{key}.npz")))?;
     }
     let stock = dcs_read::Stock::scan(&game_d);
-    let mut targets = dcs_read::targets(&game_d, mods.as_deref(), key, &stock, &a)?;
+    let mut targets = dcs_read::targets(&game_d, &mods, key, &stock, &a)?;
     let d = a.mesh;
     targets.textures = dcs_read::split(targets.textures, &d);
     let w = if reference {

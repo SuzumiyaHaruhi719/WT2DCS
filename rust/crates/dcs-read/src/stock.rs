@@ -152,7 +152,7 @@ pub struct Target {
     pub w: u32,
     pub h: u32,
 }
-fn children(p: &Path) -> Vec<PathBuf> {
+pub(crate) fn children(p: &Path) -> Vec<PathBuf> {
     let mut v: Vec<_> = std::fs::read_dir(p)
         .into_iter()
         .flatten()
@@ -222,13 +222,13 @@ fn regex(pattern: &str) -> Regex {
 }
 pub fn targets(
     game: &Path,
-    mods: Option<&Path>,
+    mods: &[PathBuf],
     key: &str,
     stock: &Stock,
     a: &Aircraft,
 ) -> Result<Targets> {
     let frame = airframes().frames.get(key).ok_or(Invalid)?;
-    let mod_dir = frame["mod"].as_str().and_then(|s| mods.map(|p| p.join(s)));
+    let mod_dir = crate::mod_dir(game, mods, frame);
     let mut extra = Stock::default();
     if let Some(p) = &mod_dir {
         extra.add(&p.join("Textures"))

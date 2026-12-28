@@ -1,13 +1,13 @@
 use crate::{Error, Result};
 use bytemuck::{Pod, Zeroable};
-use glam::Vec3;
+use glam::{Vec3, Vec4};
 use rayon::prelude::*;
 
 // The high nibble stores the leaf length. A zero length addresses a relative node.
 pub(crate) const INDEX: u32 = 0x0fff_ffff;
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-pub(crate) struct Triangle {
+pub struct Triangle {
     pub a: Vec3,
     pub face: u32,
     pub b: Vec3,
@@ -41,6 +41,37 @@ impl Node {
             decode([self.x0, self.y0, self.z0]),
             decode([self.x1, self.y1, self.z1]),
         )
+    }
+    // One lane per child. Only reject certain misses here. The triangle
+    // test still decides exact boundaries and coincident hits in f64.
+    #[inline]
+    pub fn ray_mask(&self, o: Vec3, inv: Vec3, near: f32, far: f32) -> u32 {
+        let mut parallel_miss = 0;
+        let mut enter = Vec4::splat(near);
+        let mut exit = Vec4::splat(far);
+        for (i, lo, hi) in [
+            (0, self.x0, self.x1),
+            (1, self.y0, self.y1),
+            (2, self.z0, self.z1),
+        ] {
+            let decode = |bytes: u32| {
+                let offsets = Vec4::from_array(bytes.to_le_bytes().map(f32::from));
+                self.base[i] + self.step[i] * offsets
+            };
+            let a = decode(lo) - o[i];
+            let b = decode(hi) - o[i];
+            if inv[i].is_finite() {
+                let x = a * inv[i];
+                let y = b * inv[i];
+                enter = enter.max(x.min(y));
+                exit = exit.min(x.max(y));
+            } else if inv[i].is_infinite() {
+                parallel_miss |= (a.cmpgt(Vec4::ZERO) | b.cmplt(Vec4::ZERO)).bitmask();
+            }
+        }
+        // Allow for subtraction, reciprocal and multiplication on both slabs.
+        let slack = exit.abs().max(Vec4::ONE) * (8. * f32::EPSILON);
+        enter.cmple(exit + slack).bitmask() & !parallel_miss
     }
     fn pack(&mut self, i: usize, b: Bounds) {
         let eps = b.lo.abs().max(b.hi.abs()).max(Vec3::ONE) * (4. * f32::EPSILON);
@@ -231,13 +262,23 @@ fn build(items: &mut [Item], first: u32, b: Bounds, depth: u32, nodes: &mut Vec<
     }
 }
 
-pub struct Bvh {
+pub struct Bvh<T = Triangle> {
     pub(crate) nodes: Vec<Node>,
-    pub(crate) triangles: Vec<Triangle>,
+    pub(crate) triangles: Vec<T>,
 }
 
 impl Bvh {
     pub fn new(p: &[[Vec3; 3]], normals: Option<&[Vec3]>, groups: Option<&[u32]>) -> Result<Self> {
+        Self::build(p, normals, groups, |t| t)
+    }
+}
+impl<T: Send> Bvh<T> {
+    pub(crate) fn build(
+        p: &[[Vec3; 3]],
+        normals: Option<&[Vec3]>,
+        groups: Option<&[u32]>,
+        pack: impl Fn(Triangle) -> T + Sync,
+    ) -> Result<Self> {
         if p.is_empty()
             || p.len() > INDEX as usize / 2
             || normals.is_some_and(|x| x.len() != p.len())
@@ -275,10 +316,12 @@ impl Bvh {
         let mut nodes = Vec::with_capacity(items.len() / 6);
         let root = bounds(&items);
         build(&mut items, 0, root, 0, &mut nodes);
-        let triangles = items
+        // Retire the build bounds before expanding the traversal triangles.
+        let ids: Vec<_> = items.into_iter().map(|item| item.face).collect();
+        let triangles = ids
             .par_iter()
-            .map(|r| {
-                let i = r.face as usize;
+            .map(|&face| {
+                let i = face as usize;
                 let [a, b, c] = p[i];
                 // Coincident sheets get bit-identical sums even with reversed winding.
                 let mut vertices = [(a, 0), (b, 1), (c, 2)];
@@ -291,21 +334,21 @@ impl Bvh {
                 for (index, &(_, original)) in vertices.iter().enumerate() {
                     order |= (index as u32) << (original * 2);
                 }
-                Triangle {
+                pack(Triangle {
                     a: vertices[0].0,
                     b: vertices[1].0,
                     c: vertices[2].0,
-                    face: r.face,
+                    face,
                     normal: normals.map_or_else(|| (b - a).cross(c - a), |ns| ns[i]),
                     group: groups.map_or(0, |g| g[i]),
                     collapsed: u32::from(a == b || b == c || c == a),
                     order,
-                }
+                })
             })
             .collect();
         Ok(Self { nodes, triangles })
     }
     pub fn bytes(&self) -> usize {
-        (self.nodes.len() + self.triangles.len()) * 64
+        self.nodes.len() * size_of::<Node>() + self.triangles.len() * size_of::<T>()
     }
 }

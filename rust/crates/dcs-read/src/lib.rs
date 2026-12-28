@@ -37,18 +37,36 @@ fn check(ok: bool) -> Result<()> {
     if ok { Ok(()) } else { Err(Invalid) }
 }
 
-pub fn find(game: &Path, mods: Option<&Path>, key: &str) -> Result<PathBuf> {
+/// The folder of an aircraft mod. Its name carries the version, so every folder
+/// with the model counts. The version checked here wins, then the newest one.
+fn mod_dir(game: &Path, mods: &[PathBuf], frame: &serde_json::Value) -> Option<PathBuf> {
+    let known = frame["mod"].as_str()?;
+    let model = Path::new("Shapes").join(frame["edm"].as_str()?);
+    let digits = |s: &str| -> Vec<u32> {
+        s.split(|c: char| !c.is_ascii_digit())
+            .filter_map(|n| n.parse().ok())
+            .collect()
+    };
+    let own = game.join("Mods/aircraft");
+    mods.iter()
+        .chain([&own])
+        .flat_map(|root| std::iter::once(root.clone()).chain(stock::children(root)))
+        .filter(|dir| dir.join(&model).is_file())
+        .max_by_key(|dir| {
+            let name = dir.file_name().unwrap_or_default().to_string_lossy();
+            (name == known, digits(&name))
+        })
+}
+/// `mods` are folders that hold aircraft mods.
+pub fn find(game: &Path, mods: &[PathBuf], key: &str) -> Result<PathBuf> {
     let frame = airframes()
         .frames
         .get(key)
         .ok_or_else(|| Error::Message(format!("unknown aircraft {key}")))?;
     let name = frame["edm"].as_str().ok_or(Invalid)?;
-    if let Some(m) = frame["mod"].as_str()
-        && let Some(root) = mods
-    {
-        let path = root.join(m).join("Shapes").join(name);
-        if path.is_file() {
-            return Ok(path);
+    if frame["mod"].is_string() {
+        if let Some(dir) = mod_dir(game, mods, frame) {
+            return Ok(dir.join("Shapes").join(name));
         }
     } else {
         for dir in ["CoreMods", "Mods", "Bazar/World/Shapes"] {
@@ -105,4 +123,30 @@ mod tests {
             }
         }
     }
+}
+
+#[test]
+fn a_mod_is_found_by_its_model_in_any_version() {
+    let root = std::env::temp_dir().join(format!("wt2dcs-mods-{}", std::process::id()));
+    let game = root.join("game");
+    let saved = root.join("saved");
+    let add = |dir: PathBuf| {
+        std::fs::create_dir_all(dir.join("Shapes")).unwrap();
+        std::fs::write(dir.join("Shapes/su-35s.edm"), b"").unwrap();
+    };
+    let found = || {
+        let path = find(&game, std::slice::from_ref(&saved), "su35").ok()?;
+        let dir = path.parent()?.parent()?.file_name()?;
+        Some(dir.to_string_lossy().into_owned())
+    };
+    std::fs::create_dir_all(saved.join("Su-35 without a model")).unwrap();
+    assert_eq!(found(), None);
+    add(game.join("Mods/aircraft/Su-35_EFM_V2.0.9"));
+    assert_eq!(found().unwrap(), "Su-35_EFM_V2.0.9");
+    add(saved.join("Su-35_EFM_V2.0.56b_CWS"));
+    assert_eq!(found().unwrap(), "Su-35_EFM_V2.0.56b_CWS");
+    add(saved.join("Su-35_EFM_V2.0.59b_CWS"));
+    add(saved.join("Su-35_EFM_V2.1.0_CWS"));
+    assert_eq!(found().unwrap(), "Su-35_EFM_V2.0.59b_CWS");
+    std::fs::remove_dir_all(root).unwrap();
 }

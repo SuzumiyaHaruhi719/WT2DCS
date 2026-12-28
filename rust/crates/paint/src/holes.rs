@@ -143,20 +143,34 @@ pub(crate) fn island(
 ) -> Result<()> {
     let g = Grid::of(im);
     let region = support.unwrap_or(cover);
-    let missing = g.map(|i| region[i] & (known[i] ^ 1));
+    let mut missing = g.map(|i| region[i] & (known[i] ^ 1));
     if !missing.contains(&1) {
         return Ok(());
     }
     let (holes, rim) = rims(g, &missing, cover);
-
-    let mut hit = vec![only.is_none(); n.len()];
-    if let Some(want) = only {
-        for (i, &x) in want.iter().enumerate() {
-            if x != 0 {
-                hit[isl.at(i)] = true
-            }
+    // Retain two decisions per gap in the existing mask, so the full
+    // component image can be released before model inference.
+    const EDGE: u8 = 2;
+    const LARGE: u8 = 4;
+    let kind: Vec<_> = holes
+        .boxes
+        .iter()
+        .zip(rim)
+        .map(|(b, edge)| {
+            let large = b.area >= 400 && b.grid().w.min(b.grid().h) <= 600;
+            1 | ((edge as u8) * EDGE) | ((large as u8) * LARGE)
+        })
+        .collect();
+    let mut hit = vec![false; n.len()];
+    for (i, v) in missing.iter_mut().enumerate() {
+        if only.map_or(*v, |mask| mask[i]) != 0 {
+            hit[isl.at(i)] = true
+        }
+        if *v != 0 {
+            *v = kind[holes.at(i)];
         }
     }
+    drop((holes, kind));
     let mut redo = false;
     for (k, &b) in isl.boxes.iter().enumerate().skip(1) {
         let h = b.grid();
@@ -180,7 +194,7 @@ pub(crate) fn island(
         }
         let mut edge = h.map(|j| {
             let p = at(j);
-            (isl.at(p) == k && known[p] == 0 && rim[holes.at(p)]) as u8
+            (isl.at(p) == k && known[p] == 0 && missing[p] & EDGE != 0) as u8
         });
         if edge.contains(&1) {
             let core = h.ero(&src, 2);
@@ -204,10 +218,7 @@ pub(crate) fn island(
         if !(0..h.len()).any(hole) {
             continue;
         }
-        let big = h.map(|j| {
-            let a = holes.boxes[holes.at(at(j))];
-            (hole(j) && a.area >= 400 && a.grid().w.min(a.grid().h) <= 600) as u8
-        });
+        let big = h.map(|j| (hole(j) && missing[at(j)] & LARGE != 0) as u8);
         if !big.contains(&1) {
             // Only the holes consume the pyramid. Avoid reconstructing the whole rectangle.
             let (up, prev) = pyramid(h, &|j| {
@@ -238,6 +249,7 @@ pub(crate) fn island(
             for (j, x) in mask.iter_mut().enumerate() {
                 *x &= (isl.at(at(j)) == k && edge[j] == 0) as u8
             }
+            drop((src, big, edge));
             f.run(&mut view, &mask, 96)?;
             for (j, x) in mask.iter().enumerate() {
                 if *x != 0 && only.is_none_or(|need| need[at(j)] != 0) {
@@ -248,10 +260,10 @@ pub(crate) fn island(
     }
 
     if redo && only.is_none() && support.is_none() {
-        let band = g.dil(&g.map(|i| rim[holes.at(i)] as u8), 16);
+        let band = g.dil(&g.map(|i| (missing[i] & EDGE != 0) as u8), 16);
         let near = g.within(cover, 16, |i| cover[i] == 0 && band[i] != 0);
         for (i, &j) in near.iter().enumerate() {
-            if j != u32::MAX && rim[holes.at(j as usize)] {
+            if j != u32::MAX && missing[j as usize] & EDGE != 0 {
                 im.px[i] = im.px[j as usize]
             }
         }
@@ -398,4 +410,44 @@ fn narrow_fill_stays_on_its_own_island() {
     assert_eq!(image.px[2], image.px[0]);
     assert_eq!(image.px[5], image.px[7]);
     assert_eq!(image.px[3], [43; 3]);
+}
+
+#[test]
+fn only_large_interior_gaps_reach_the_filler() {
+    struct Mark;
+    impl Filler for Mark {
+        fn inpaint(&self, img: &mut Rgb, mask: &[u8], _: usize) -> Result<()> {
+            for (p, &m) in img.px.iter_mut().zip(mask) {
+                if m != 0 {
+                    *p = [255, 0, 0];
+                }
+            }
+            Ok(())
+        }
+    }
+    let g = Grid { w: 64, h: 64 };
+    let cover = vec![1; g.len()];
+    let known = g.map(|i| {
+        let (x, y) = (i % 64, i / 64);
+        (!((8..28).contains(&x) && (8..28).contains(&y) || x == 52 && y == 50)) as u8
+    });
+    let mut im = pic(g, vec![[4; 3]; g.len()]);
+    let lab = g.cc(&cover);
+    let cnt = counts(&lab, &known);
+    let mut f = Repair {
+        model: &Mark,
+        elapsed: Duration::ZERO,
+    };
+    island(
+        &mut im,
+        &known,
+        &cover,
+        &mut f,
+        None,
+        (&lab, &cnt),
+        Some(&cover),
+    )
+    .unwrap();
+    assert_eq!(im.px[18 * 64 + 18], [255, 0, 0]);
+    assert_ne!(im.px[50 * 64 + 52], [255, 0, 0]);
 }

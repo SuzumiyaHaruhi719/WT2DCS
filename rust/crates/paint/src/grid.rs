@@ -406,15 +406,17 @@ impl Grid {
     ) -> Vec<u32> {
         let w = self.w;
         let mut out = vec![u32::MAX; self.len()];
-        out.par_chunks_mut(128 * w)
+        // A narrow feather only needs small tiles straddling the paint boundary.
+        let tile = if limit <= 5 { 32 } else { 128 };
+        out.par_chunks_mut(tile * w)
             .enumerate()
             .for_each(|(k, chunk)| {
-                let y = k * 128;
-                for x in (0..w).step_by(128) {
+                let y = k * tile;
+                for x in (0..w).step_by(tile) {
                     let b = Bounds {
                         x,
                         y,
-                        right: (x + 128).min(w),
+                        right: (x + tile).min(w),
                         bottom: y + chunk.len() / w,
                         area: 0,
                     };
@@ -423,9 +425,14 @@ impl Grid {
                     }
                     let area = b.expand(self, limit);
                     let h = area.grid();
-                    let m: Vec<_> = area.indices(self).map(|i| seed[i]).collect();
-                    if !m.contains(&1) {
+                    let rows =
+                        || (area.y..area.bottom).map(|y| &seed[y * w + area.x..y * w + area.right]);
+                    if !rows().any(|row| row.contains(&1)) {
                         continue;
+                    }
+                    let mut m = Vec::with_capacity(h.len());
+                    for row in rows() {
+                        m.extend_from_slice(row);
                     }
                     let (d, idx) = h.near(&m);
                     for i in b.indices(self) {
@@ -557,16 +564,18 @@ fn sparse_bands_keep_chamfer_ties() {
     let g = Grid { w: 271, h: 263 };
     let seeds = g.map(|i| u8::from((i * 91 % 673) < 5));
     let (d, near) = g.near(&seeds);
-    let band = g.within(&seeds, 16, |i| !i.is_multiple_of(7));
-    for i in 0..g.len() {
-        assert_eq!(
-            band[i],
-            if d[i] <= 16. && !i.is_multiple_of(7) {
-                near[i]
-            } else {
-                u32::MAX
-            }
-        );
+    for limit in [5, 16] {
+        let band = g.within(&seeds, limit, |i| !i.is_multiple_of(7));
+        for i in 0..g.len() {
+            assert_eq!(
+                band[i],
+                if d[i] <= limit as f32 && !i.is_multiple_of(7) {
+                    near[i]
+                } else {
+                    u32::MAX
+                }
+            );
+        }
     }
 }
 

@@ -121,7 +121,7 @@ pub fn run(
         .frames
         .get(&key)
         .ok_or_else(|| format!("Unknown aircraft {key}. Run wt2dcs list."))?;
-    let edm = dcs_read::find(&c.dcs, c.mods(), &key)?;
+    let edm = dcs_read::find(&c.dcs, &c.mods(), &key)?;
     let units = if let Some(f) = found {
         f.into_keys().collect::<BTreeSet<_>>()
     } else {
@@ -231,7 +231,7 @@ impl Job<'_> {
         let (a, precise) = dcs_read::aircraft_posed(&self.edm, &self.args)?;
         let mut tg = dcs_read::targets(
             &cfg.dcs,
-            cfg.mods(),
+            &cfg.mods(),
             self.key,
             &dcs_read::Stock::scan(&cfg.dcs),
             &a,

@@ -1,8 +1,7 @@
 use std::{
     env,
     ffi::OsString,
-    fs, io, mem,
-    os::windows::ffi::OsStringExt,
+    fs, mem,
     path::{Path, PathBuf},
     ptr,
 };
@@ -10,31 +9,13 @@ use windows_sys::Win32::{
     Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
     Globalization::GetUserDefaultUILanguage,
     Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives},
-    System::{Com::CoTaskMemFree, Diagnostics::ToolHelp::*},
-    UI::Shell::{FOLDERID_SavedGames, SHGetKnownFolderPath},
+    System::Diagnostics::ToolHelp::*,
 };
 use winreg::{RegKey, enums::*};
 
 fn wide(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     path.as_os_str().encode_wide().chain([0]).collect()
-}
-
-pub fn saved_games() -> io::Result<PathBuf> {
-    unsafe {
-        let mut raw = ptr::null_mut();
-        let hr = SHGetKnownFolderPath(&FOLDERID_SavedGames, 0, ptr::null_mut(), &mut raw);
-        if hr < 0 {
-            return Err(io::Error::from_raw_os_error(hr));
-        }
-        let mut n = 0;
-        while *raw.add(n) != 0 {
-            n += 1;
-        }
-        let path = OsString::from_wide(std::slice::from_raw_parts(raw, n));
-        CoTaskMemFree(raw.cast());
-        Ok(path.into())
-    }
 }
 
 pub fn language() -> &'static str {

@@ -178,3 +178,44 @@ fn adapter_conformance() {
         }
     }
 }
+
+#[test]
+fn parallel_and_grazing_rays_keep_flat_hits() {
+    let faces: Vec<_> = (0..64)
+        .map(|i| {
+            let p = Vec3::new((i % 8) as f32, (i / 8) as f32, (i % 3) as f32);
+            [p, p + Vec3::X, p + Vec3::Y]
+        })
+        .collect();
+    let b = Bvh::new(&faces, None, None).unwrap();
+    let mut rays = Vec::new();
+    for &[p, a, b] in &faces {
+        for target in [p, a, b, (a + b) * 0.5, (a + b + p) / 3.] {
+            for d in [
+                -Vec3::Z,
+                Vec3::new(-0., f32::from_bits(1), -1.),
+                Vec3::new(1., 0.125, -0.01),
+                Vec3::new(-0.2, 0.3, 1.),
+            ] {
+                rays.push(Ray {
+                    origin: target - d,
+                    direction: d,
+                    near: 0.,
+                    far: 1.,
+                });
+            }
+        }
+    }
+    let compact = cpu::TwoSided::new(&faces, None).unwrap();
+    for q in [Query::First, Query::K(4), Query::Any, Query::Nearest] {
+        assert_eq!(
+            compact.cast(&rays, q, 0).unwrap(),
+            cpu::exact(&b, &rays, q, Filter::default()).unwrap()
+        );
+        let f = Filter::default();
+        assert_eq!(
+            cpu::cast(&b, &rays, q, f).unwrap(),
+            cpu::exact(&b, &rays, q, f).unwrap()
+        );
+    }
+}

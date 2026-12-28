@@ -34,6 +34,8 @@ repair = {path="../repair"}
 fill = {path="../fill"}
 dds = {path="../dds"}
 zstd = "0.13"
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_System_Com"] }
 
 [[bin]]
 name = "wt-probe"

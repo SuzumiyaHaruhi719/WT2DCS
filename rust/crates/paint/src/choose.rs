@@ -90,11 +90,19 @@ impl Layer {
     pub fn rank_diffuse(&self, samples: Vec<(Vec2, u8, f32)>, times: &mut Times) -> Vec<[u8; 4]> {
         let mut votes: Vec<_> = samples
             .into_iter()
-            .map(|(uv, group, w)| Vote {
-                group: group as usize,
-                w,
-                d: self.sample(self.g.pixel(uv), 0),
-                ..Default::default()
+            .filter_map(|(uv, group, w)| {
+                let p = self.g.pixel(uv);
+                // A sole matching group has zero error in every ranking.
+                if self.mask[p].count_ones() < 2 {
+                    times.targets += usize::from(self.mask[p] == 1 << group);
+                    return None;
+                }
+                Some(Vote {
+                    group: group as usize,
+                    w,
+                    d: self.sample(p, 0),
+                    ..Default::default()
+                })
             })
             .collect();
         solve(&mut votes, &self.bits[1..], None, times).0
@@ -492,4 +500,27 @@ fn decal_needs_a_whole_patch() {
     assert_eq!(grid.iter().filter(|&&x| x == 1).count(), 49);
     votes.truncate(6);
     assert!(blocks(&votes, g, &[BASE]).iter().all(|&x| x == 255));
+}
+
+#[test]
+fn uncontested_votes_only_count_matching_targets() {
+    let g = Grid { w: 2, h: 1 };
+    let mut layer = Layer {
+        g,
+        mask: vec![1, 3],
+        ..Default::default()
+    };
+    layer.cols[0] = vec![[20; 3]; 2];
+    layer.cols[1] = vec![[220; 3]; 2];
+    layer.components(false);
+    let mut times = Times::default();
+    let left = Vec2::new(0.25, 0.5);
+    let right = Vec2::new(0.75, 0.5);
+    let order = layer.rank_diffuse(
+        vec![(left, 0, 1.), (left, 1, 1.), (right, 1, 1.)],
+        &mut times,
+    );
+    assert_eq!(times.targets, 2);
+    assert_eq!(times.objective, 0.);
+    assert_eq!(order[0][0], 1);
 }

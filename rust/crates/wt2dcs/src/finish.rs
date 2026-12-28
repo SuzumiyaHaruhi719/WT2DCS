@@ -147,7 +147,9 @@ impl Finish {
                 mean(s).zip(mean(m)).map_or([0; 3], |(s, m)| [s, m, 255])
             })
             .collect();
-        if let Ok(packed) = zstd::bulk::compress(px.as_flattened(), 1) {
+        if let Ok(mut packed) = zstd::bulk::compress(px.as_flattened(), 1) {
+            // Zstd reserves its worst case for every sheet until the DDS pass.
+            packed.shrink_to_fit();
             self.layers.push(Layer {
                 name: sum.name,
                 full: sum.full,
@@ -163,7 +165,9 @@ impl Finish {
             if mask.len() != l.full[0] * l.full[1] {
                 return Err("Invalid paint footprint".into());
             }
-            l.support = Some(zstd::bulk::compress(mask, 1)?);
+            let mut packed = zstd::bulk::compress(mask, 1)?;
+            packed.shrink_to_fit();
+            l.support = Some(packed);
         }
         Ok(())
     }
@@ -401,6 +405,26 @@ fn resize(s: Rgba, w: usize, h: usize) -> Result<Vec<[u8; 3]>> {
     Ok(bytemuck::allocation::cast_vec(out.into_raw()))
 }
 
+#[test]
+fn finished_layers_release_compression_scratch() {
+    let mut finish = Finish {
+        now: Some(Sum {
+            name: "sheet".into(),
+            full: [128, 128],
+            size: [64, 64],
+            factor: 2,
+            px: vec![[100, 50, 1]; 64 * 64],
+        }),
+        ..Default::default()
+    };
+    finish.close();
+    let mask = [1; 128 * 128];
+    finish.support("sheet", &mask).unwrap();
+    let layer = &finish.layers[0];
+    let support = layer.support.as_ref().unwrap();
+    assert!(layer.packed.capacity() < 1024 && support.capacity() < 1024);
+    assert_eq!(zstd::bulk::decompress(support, mask.len()).unwrap(), mask);
+}
 #[test]
 fn gaps_continue_their_surroundings() {
     let mut px = vec![[0, 0, 0]; 64 * 64];

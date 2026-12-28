@@ -307,7 +307,7 @@ impl Input<'_> {
             let mut map = projector.bake(tex, group).map_err(project_error)?;
             if t.name != "decal" {
                 if group.is_some() {
-                    projector.refine(&mut map).map_err(project_error)?;
+                    projector.refine(&mut map, tex).map_err(project_error)?;
                 }
                 self.finish
                     .borrow_mut()
